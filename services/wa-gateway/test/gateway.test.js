@@ -33,6 +33,8 @@ before(async () => {
     KHUB_WEBHOOK_URL: 'https://khub.invalid/v1/webhooks/openwa',
     DATA_DIR: dataDir,
     MAX_SESSOES: '2',
+    HISTORICO_ESPERA_MS: '10',
+    HISTORICO_ESPERA_MAX_MS: '200',
   });
   fila = new FilaFalsa();
   clientes = new Map();
@@ -213,7 +215,7 @@ test('mensagem recebida: grupo ignorado; mídia ≤ 2 MB vai inline; ack vira me
 });
 
 test('histórico: valida dias/maxPorChat; foto; DELETE apaga a pasta', async () => {
-  assert.equal((await chamar('POST', `/sessions/${S1}/historico`, { dias: 400 })).status, 400);
+  assert.equal((await chamar('POST', `/sessions/${S1}/historico`, { dias: 4000 })).status, 400);
   assert.equal((await chamar('POST', `/sessions/${S1}/historico`, { maxPorChat: 0 })).status, 400);
   const f = await chamar('GET', `/sessions/${S1}/foto/5511900000003`);
   assert.deepEqual(f.json, { url: null });

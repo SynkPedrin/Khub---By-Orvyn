@@ -25,6 +25,8 @@ idem.iniciarLimpeza();
 servidor.listen(config.porta, () => {
   log.info('gateway_no_ar', { porta: config.porta, versao: VERSAO, maxSessoes: config.maxSessoes, licenca: !!config.licenca });
   gerenciador.restaurar().catch((e) => log.error('restauracao_falhou', { erro: e }));
+  // Sessão sempre de pé: confere o WhatsApp Web a cada minuto e reinicia o que travar.
+  gerenciador.ligarVigia();
 });
 
 let saindo = false;

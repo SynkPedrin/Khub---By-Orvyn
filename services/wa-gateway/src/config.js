@@ -57,5 +57,9 @@ export function lerConfig(env = process.env) {
     headless: !/^(0|false|nao|não|no)$/i.test(env.HEADLESS || ''),
     maxMidiaMb: inteiro(env.MAX_MIDIA_MB, 16),
     openwaLogLevel: env.OPENWA_LOG_LEVEL || 'warn',
+    // Histórico: intervalo entre leituras da lista de conversas enquanto o
+    // WhatsApp sincroniza com o aparelho novo (logo após o QR ela vem vazia).
+    historicoEsperaMs: inteiro(env.HISTORICO_ESPERA_MS, 15_000),
+    historicoEsperaMaxMs: inteiro(env.HISTORICO_ESPERA_MAX_MS, 360_000),
   };
 }

@@ -45,6 +45,29 @@ export function erroHttp(status, erro, mensagem, extra = {}) {
 
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Estados do WhatsApp Web que significam sessão parada de verdade. */
+const ESTADOS_RUINS = new Set(['CONFLICT', 'UNPAIRED', 'UNPAIRED_IDLE', 'TIMEOUT', 'DISCONNECTED', 'UNLAUNCHED', 'PROXYBLOCK', 'TOS_BLOCK', 'SMB_TOS_BLOCK', 'DEPRECATED_VERSION']);
+
+/**
+ * Saúde de UMA sessão para o vigia. Só acusa falha com evidência: página fora
+ * do READY, sem resposta no prazo ou estado ruim conhecido. Estado desconhecido
+ * passa (o vigia registra), para nunca derrubar uma sessão saudável.
+ */
+export async function diagnosticarSessao(client, timeoutMs = 20_000) {
+  if (typeof client?.getState === 'function') {
+    const st = client.getState();
+    if (st && st !== 'READY') return { ok: false, motivo: `pagina_${String(st).toLowerCase()}` };
+  }
+  let estado;
+  try {
+    estado = String((await comTimeout(client.getConnectionState(), timeoutMs)) ?? '').toUpperCase();
+  } catch {
+    return { ok: false, motivo: 'sem_resposta' };
+  }
+  if (ESTADOS_RUINS.has(estado)) return { ok: false, motivo: estado.toLowerCase() };
+  return { ok: true, estado };
+}
+
 /** Carrega open-wa só quando a primeira sessão sobe (testes não precisam do Chromium). */
 let libs;
 async function carregarOpenWa(openwaLogLevel) {
@@ -81,6 +104,65 @@ export class GerenciadorSessoes {
 
   dir(id) {
     return path.join(this.config.sessoesDir, id);
+  }
+
+  // ---------- vigia (sessão sempre de pé) ----------
+
+  /**
+   * A cada minuto pergunta ao WhatsApp Web o estado REAL de cada sessão que já
+   * conectou. A própria pergunta mantém a página ativa (não fica ociosa).
+   * Falha = sem resposta, página fora do READY ou estado ruim conhecido
+   * (CONFLICT = aberto em outra janela, TIMEOUT = celular sem internet…).
+   * `limiteFalhas` seguidas → reinicia o navegador da sessão, que volta sozinho
+   * com o arquivo de sessão (sem QR). Estado desconhecido só é registrado.
+   */
+  ligarVigia(intervaloMs = 60_000, limiteFalhas = 3) {
+    clearInterval(this.vigia);
+    this.vigia = setInterval(() => {
+      this._vigiar(limiteFalhas).catch((e) => log.warn('vigia_falhou', { erro: e }));
+    }, intervaloMs);
+    this.vigia.unref?.();
+  }
+
+  async _vigiar(limiteFalhas = 3) {
+    if (this.encerrando) return;
+    for (const s of this.sessoes.values()) {
+      if (!s.client || s.iniciando || !s.jaConectou || s.reiniciandoVigia) continue;
+      const r = await diagnosticarSessao(s.client);
+      if (r.ok) {
+        if (s.falhasVigia) log.info('vigia_ok', { sessionId: s.id, depoisDeFalhas: s.falhasVigia });
+        s.falhasVigia = 0;
+        if (r.estado && r.estado !== 'CONNECTED' && r.estado !== s.ultimoEstadoDesconhecido) {
+          s.ultimoEstadoDesconhecido = r.estado;
+          log.info('vigia_estado_desconhecido', { sessionId: s.id, estado: r.estado });
+        }
+        if (s.estado !== 'conectado') this._mudarEstado(s, 'conectado', { motivo: 'reconectado' });
+        continue;
+      }
+      s.falhasVigia = (s.falhasVigia || 0) + 1;
+      log.warn('vigia_falha', { sessionId: s.id, motivo: r.motivo, falhas: s.falhasVigia });
+      if (s.falhasVigia >= limiteFalhas) await this._reiniciarPeloVigia(s, r.motivo);
+    }
+  }
+
+  async _reiniciarPeloVigia(s, motivo) {
+    s.reiniciandoVigia = true;
+    s.falhasVigia = 0;
+    s.reiniciosVigia = (s.reiniciosVigia || 0) + 1;
+    log.warn('vigia_reiniciando', { sessionId: s.id, motivo, vez: s.reiniciosVigia });
+    try {
+      const c = s.client;
+      s.paradaIntencional = true;
+      s.client = null;
+      if (c) await comTimeout(c.stop('vigia'), 20_000).catch(() => {});
+      s.paradaIntencional = false;
+      this._mudarEstado(s, 'desconectado', { motivo: 'vigia_reiniciando' });
+      await this.iniciar(s.id, { esperaMs: 0 });
+    } catch (e) {
+      log.error('vigia_reinicio_falhou', { sessionId: s.id, erro: e });
+    } finally {
+      s.reiniciandoVigia = false;
+    }
   }
 
   vivas() {
@@ -412,6 +494,7 @@ export class GerenciadorSessoes {
 
   async pararTodas() {
     this.encerrando = true;
+    clearInterval(this.vigia);
     await Promise.all(
       [...this.sessoes.values()].map(async (s) => {
         clearTimeout(s.timerReinicio);
@@ -626,7 +709,7 @@ export class GerenciadorSessoes {
 
   async _rodarHistorico(s, loteId, { dias, maxPorChat }) {
     const desdeSeg = agoraSeg() - dias * 86_400;
-    const todos = (await comTimeout(s.client.getAllChats(), 120_000)) || [];
+    const todos = await this._chatsSincronizados(s);
     const candidatos = todos
       .map((c) => ({ c, id: chatIdSerializado(c.id) }))
       .filter(({ c, id }) => !c.isGroup && ehChatIndividual(id) && Number(c.t || 0) >= desdeSeg)
@@ -675,22 +758,52 @@ export class GerenciadorSessoes {
     log.info('historico_fim', { sessionId: s.id, loteId, feitos, total, lotes: lotes + 1, interrompido });
   }
 
+  /**
+   * Lista de conversas só depois de o WhatsApp sincronizar com o aparelho novo.
+   * 28/11: o backup automático rodou 1 s após o QR e achou 0 conversas. Espera
+   * haver conversas e a contagem parar de crescer entre duas leituras.
+   */
+  async _chatsSincronizados(s) {
+    const ler = async () => (await comTimeout(s.client.getAllChats(), 120_000)) || [];
+    const { historicoEsperaMs: passo, historicoEsperaMaxMs: maximo } = this.config;
+    const inicio = Date.now();
+    let anterior = await ler();
+    while (Date.now() - inicio < maximo) {
+      if (!s.client || s.estado !== 'conectado') break;
+      await espera(passo);
+      const atual = await ler().catch(() => anterior);
+      if (anterior.length > 0 && atual.length === anterior.length) return atual;
+      log.info('historico_aguardando_sync', { sessionId: s.id, conversas: atual.length });
+      anterior = atual;
+    }
+    return anterior;
+  }
+
   /** Mensagens carregadas do chat; pede mais antigas ao celular até cobrir a janela ou o limite. */
   async _carregarMensagens(s, chatId, desdeSeg, maxPorChat) {
     const ler = async () => (await comTimeout(s.client.getAllMessages(chatId, true, false), 60_000)) || [];
     let msgs = await ler().catch(() => []);
-    for (let rodada = 0; rodada < 50; rodada += 1) {
+    let vazias = 0;
+    for (let rodada = 0; rodada < 200; rodada += 1) {
       const ts = msgs.map((m) => Number(m.t ?? m.timestamp) || 0);
       const naJanela = ts.filter((t) => t >= desdeSeg).length;
       const maisAntiga = ts.length ? Math.min(...ts) : Infinity;
       if (naJanela >= maxPorChat || maisAntiga < desdeSeg) break;
       let novas;
       try {
-        novas = await comTimeout(s.client.loadEarlierMessages(chatId), 20_000);
+        novas = await comTimeout(s.client.loadEarlierMessages(chatId, 100), 30_000);
       } catch {
         break;
       }
-      if (!Array.isArray(novas) || novas.length === 0) break;
+      if (!Array.isArray(novas)) break; // false = não há mais nada antes
+      if (novas.length === 0) {
+        // Lista vazia = o celular ainda não entregou: insiste 2 vezes antes de desistir.
+        vazias += 1;
+        if (vazias > 2) break;
+        await espera(2_000);
+        continue;
+      }
+      vazias = 0;
       msgs = await ler().catch(() => msgs);
     }
     return msgs;

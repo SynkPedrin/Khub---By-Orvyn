@@ -155,8 +155,9 @@ export function criarServidor({ config, gerenciador, idem, fila, fetchImpl = fet
       const b = await lerCorpo(req);
       const dias = b.dias === undefined ? 90 : Number(b.dias);
       const maxPorChat = b.maxPorChat === undefined ? 300 : Number(b.maxPorChat);
-      if (!Number.isInteger(dias) || dias < 1 || dias > 365) throw invalida('dias entre 1 e 365');
-      if (!Number.isInteger(maxPorChat) || maxPorChat < 1 || maxPorChat > 2000) throw invalida('maxPorChat entre 1 e 2000');
+      // Backup máximo: até 10 anos e 5000 mensagens por conversa.
+      if (!Number.isInteger(dias) || dias < 1 || dias > 3650) throw invalida('dias entre 1 e 3650');
+      if (!Number.isInteger(maxPorChat) || maxPorChat < 1 || maxPorChat > 5000) throw invalida('maxPorChat entre 1 e 5000');
       return responder(res, 202, gerenciador.iniciarHistorico(sessionId, { dias, maxPorChat }));
     }
     if (m === 'GET' && partes[2] === 'foto' && partes.length === 4) {
