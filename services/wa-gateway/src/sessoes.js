@@ -113,8 +113,13 @@ export class GerenciadorSessoes {
    * conectou. A própria pergunta mantém a página ativa (não fica ociosa).
    * Falha = sem resposta, página fora do READY ou estado ruim conhecido
    * (CONFLICT = aberto em outra janela, TIMEOUT = celular sem internet…).
-   * `limiteFalhas` seguidas → reinicia o navegador da sessão, que volta sozinho
-   * com o arquivo de sessão (sem QR). Estado desconhecido só é registrado.
+   * `limiteFalhas` seguidas → RECARREGA o WhatsApp Web no MESMO navegador
+   * (client.refresh). Nunca mata o navegador: o open-wa 5 restaura sessão por
+   * arquivo compacto, e navegador novo com sessão restaurada foi deslogado pelo
+   * WhatsApp em 28/11 (exigiu QR de novo). Recarregar a página é seguro (a
+   * sessão sobreviveu a recargas em 28/11). Se nem a recarga resolver, marca
+   * a sessão com erro (o KHUB avisa a equipe) e tenta de novo na volta seguinte.
+   * Estado desconhecido só é registrado.
    */
   ligarVigia(intervaloMs = 60_000, limiteFalhas = 3) {
     clearInterval(this.vigia);
@@ -148,18 +153,22 @@ export class GerenciadorSessoes {
   async _reiniciarPeloVigia(s, motivo) {
     s.reiniciandoVigia = true;
     s.falhasVigia = 0;
-    s.reiniciosVigia = (s.reiniciosVigia || 0) + 1;
-    log.warn('vigia_reiniciando', { sessionId: s.id, motivo, vez: s.reiniciosVigia });
+    s.recargasVigia = (s.recargasVigia || 0) + 1;
+    log.warn('vigia_recarregando', { sessionId: s.id, motivo, vez: s.recargasVigia });
     try {
-      const c = s.client;
-      s.paradaIntencional = true;
-      s.client = null;
-      if (c) await comTimeout(c.stop('vigia'), 20_000).catch(() => {});
-      s.paradaIntencional = false;
-      this._mudarEstado(s, 'desconectado', { motivo: 'vigia_reiniciando' });
-      await this.iniciar(s.id, { esperaMs: 0 });
+      if (!s.client || typeof s.client.refresh !== 'function') throw new Error('cliente sem refresh');
+      await comTimeout(s.client.refresh(), 180_000);
+      const r = await diagnosticarSessao(s.client);
+      if (r.ok) {
+        log.info('vigia_recuperou', { sessionId: s.id, vez: s.recargasVigia });
+        s.recargasVigia = 0;
+        if (s.estado !== 'conectado') this._mudarEstado(s, 'conectado', { motivo: 'reconectado' });
+        return;
+      }
+      throw new Error(`continua ${r.motivo}`);
     } catch (e) {
-      log.error('vigia_reinicio_falhou', { sessionId: s.id, erro: e });
+      log.error('vigia_recarga_falhou', { sessionId: s.id, erro: e, vez: s.recargasVigia });
+      if (s.estado === 'conectado') this._mudarEstado(s, 'erro', { motivo: `vigia_${motivo}` });
     } finally {
       s.reiniciandoVigia = false;
     }

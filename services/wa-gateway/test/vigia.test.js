@@ -37,7 +37,7 @@ function gerenciador() {
   return new GerenciadorSessoes({ config, fila, fabricaCliente: () => { throw new Error('não usado'); } });
 }
 
-test('vigia: 3 falhas seguidas reiniciam a sessão; falha isolada não', async () => {
+test('vigia: 3 falhas seguidas recarregam a página; falha isolada não', async () => {
   const g = gerenciador();
   const reinicios = [];
   g._reiniciarPeloVigia = async (s, motivo) => { reinicios.push(motivo); s.falhasVigia = 0; };
@@ -61,4 +61,29 @@ test('vigia: ignora sessão que nunca conectou (aguardando QR)', async () => {
   g.sessoes.set(s.id, s);
   await g._vigiar(1);
   assert.equal(chamou, false);
+});
+
+test('vigia: recuperação recarrega no MESMO navegador (nunca stop/start) e volta a conectado', async () => {
+  const g = gerenciador();
+  let recargas = 0; let parou = false;
+  const c = { getState: () => 'READY', getConnectionState: async () => (recargas ? 'CONNECTED' : 'CONFLICT'), refresh: async () => { recargas += 1; }, stop: async () => { parou = true; } };
+  const s = { id: 'khub-00000000-0000-0000-0000-000000000003', estado: 'conectado', jaConectou: true, client: c };
+  g.sessoes.set(s.id, s);
+  await g._vigiar(1);
+  assert.equal(recargas, 1);
+  assert.equal(parou, false);
+  assert.equal(s.client, c);
+  assert.equal(s.estado, 'conectado');
+});
+
+test('vigia: recarga que não resolve marca erro (KHUB avisa), sem derrubar o navegador', async () => {
+  const g = gerenciador();
+  let parou = false;
+  const c = { getState: () => 'READY', getConnectionState: async () => 'TIMEOUT', refresh: async () => {}, stop: async () => { parou = true; } };
+  const s = { id: 'khub-00000000-0000-0000-0000-000000000004', estado: 'conectado', jaConectou: true, client: c };
+  g.sessoes.set(s.id, s);
+  await g._vigiar(1);
+  assert.equal(parou, false);
+  assert.equal(s.estado, 'erro');
+  assert.ok(g.fila.publicados.some((p) => p.tipo === 'sessao.estado' && p.dados.estado === 'erro'));
 });
