@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 // Rotas HTTP do contrato (CONTRATO.md §1) sobre node:http, sem framework.
 import http from 'node:http';
 import { chaveConfere, sessionIdValido, normalizarNumero } from './util.js';
@@ -83,6 +84,34 @@ async function baixarUrl(url, maxBytes, fetchImpl = fetch) {
   }
 }
 
+/** Corpo cru (para conferir HMAC antes de interpretar). */
+function lerCru(req, max) {
+  return new Promise((ok, falha) => {
+    const partes = [];
+    let tam = 0;
+    req.on('data', (p) => {
+      tam += p.length;
+      if (tam > max) {
+        falha(invalida('evento grande demais'));
+        req.destroy();
+        return;
+      }
+      partes.push(p);
+    });
+    req.on('end', () => ok(Buffer.concat(partes)));
+    req.on('error', falha);
+  });
+}
+
+/** `X-OpenWA-Signature: sha256=<hex>` = HMAC-SHA256(segredo, corpoCru). Comparação em tempo constante. */
+export function assinaturaOpenWaConfere(recebida, segredo, corpoCru) {
+  if (typeof recebida !== 'string' || !segredo) return false;
+  const esperada = 'sha256=' + crypto.createHmac('sha256', segredo).update(corpoCru).digest('hex');
+  const a = Buffer.from(recebida);
+  const b = Buffer.from(esperada);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 /** Validação do corpo de mídia (puro, testável). */
 export function validarMidia(b) {
   if (typeof b.to !== 'string' && typeof b.to !== 'number') throw invalida('to obrigatório');
@@ -107,6 +136,20 @@ export function criarServidor({ config, gerenciador, idem, fila, fetchImpl = fet
     const url = new URL(req.url, 'http://x');
     const partes = url.pathname.split('/').filter(Boolean);
     const m = req.method;
+
+    if (m === 'POST' && url.pathname === '/openwa/eventos' && config.openwa) {
+      const cru = await lerCru(req, 8 * 1024 * 1024);
+      if (!assinaturaOpenWaConfere(req.headers['x-openwa-signature'], config.openwa.webhookSegredo, cru)) return erro(res, 401, 'assinatura_invalida');
+      let ev;
+      try {
+        ev = JSON.parse(cru.toString('utf8'));
+      } catch {
+        return erro(res, 400, 'json_invalido');
+      }
+      responder(res, 200, { ok: true });
+      Promise.resolve(gerenciador.receberEvento?.(ev)).catch((e) => log.warn('evento_openwa_falhou', { evento: ev?.event, erro: e }));
+      return;
+    }
 
     if (!chaveConfere(req.headers['x-gateway-key'], config.chave)) return erro(res, 401, 'nao_autorizado', 'x-gateway-key ausente ou errada');
 

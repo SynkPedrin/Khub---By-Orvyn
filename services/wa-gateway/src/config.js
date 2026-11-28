@@ -41,6 +41,11 @@ export function lerConfig(env = process.env) {
     e.code = 'CONFIG';
     throw e;
   }
+  if (env.OPENWA_API_URL && (String(env.OPENWA_API_KEY || '').length < 16 || String(env.OPENWA_EVENTOS_SEGREDO || '').length < 16)) {
+    const e = new Error('Com OPENWA_API_URL, OPENWA_API_KEY e OPENWA_EVENTOS_SEGREDO precisam de pelo menos 16 caracteres');
+    e.code = 'CONFIG';
+    throw e;
+  }
   const dataDir = path.resolve(env.DATA_DIR || '/data');
   return {
     porta: inteiro(env.PORT, 8080),
@@ -60,6 +65,16 @@ export function lerConfig(env = process.env) {
     // Histórico: intervalo entre leituras da lista de conversas enquanto o
     // WhatsApp sincroniza com o aparelho novo (logo após o QR ela vem vazia).
     historicoEsperaMs: inteiro(env.HISTORICO_ESPERA_MS, 15_000),
+    // Motor OpenWA (rmyndharis/openwa): com OPENWA_API_URL o gateway não abre
+    // Chrome; traduz o contrato para a API do OpenWA (contêiner ao lado).
+    openwa: env.OPENWA_API_URL
+      ? {
+          url: String(env.OPENWA_API_URL).replace(/\/+$/, ''),
+          chave: String(env.OPENWA_API_KEY || ''),
+          webhookUrl: String(env.OPENWA_EVENTOS_URL || 'http://gateway:8080/openwa/eventos'),
+          webhookSegredo: String(env.OPENWA_EVENTOS_SEGREDO || ''),
+        }
+      : null,
     historicoEsperaMaxMs: inteiro(env.HISTORICO_ESPERA_MAX_MS, 360_000),
   };
 }

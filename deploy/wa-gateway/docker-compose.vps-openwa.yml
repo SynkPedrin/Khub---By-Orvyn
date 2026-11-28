@@ -1,0 +1,68 @@
+# KHUB WhatsApp nesta VPS (compartilhada com o DesigualOS).
+# openwa  = rmyndharis/openwa (MIT), motor whatsapp-web.js: abre o WhatsApp Web,
+#           guarda o perfil inteiro do navegador (reiniciar NÃO pede QR) e
+#           envia para qualquer número (sem licença paga).
+# gateway = tradutor do contrato KHUB (sem Chrome). A imagem vem pronta do Mac.
+services:
+  openwa:
+    image: ghcr.io/rmyndharis/openwa:0.25.0
+    container_name: khub-openwa
+    restart: unless-stopped
+    stop_grace_period: 75s
+    env_file: openwa.env
+    environment:
+      NODE_ENV: production
+      NODE_ID: khub-vps-openwa
+      ENGINE_TYPE: whatsapp-web.js
+      AUTO_START_SESSIONS: "true"
+      WWEBJS_ONBOARDING_CONTINUE_LABELS: Continuar,Continue
+      STATUS_SEED_ON_READY: "false"
+      SERVE_DASHBOARD: "false"
+      UPDATE_CHECK_ENABLED: "false"
+      # Foto/áudio até 2 MB vão junto no evento (o KHUB guarda); maior chega sem o arquivo.
+      WEBHOOK_MEDIA_INLINE_MAX_BYTES: "2097152"
+      BODY_SIZE_LIMIT: 150mb
+      MEDIA_DOWNLOAD_MAX_BYTES: "104857600"
+      SSRF_ALLOWED_HOSTS: gateway,localhost,127.0.0.1
+      RATE_LIMIT_SHORT_LIMIT: "200"
+      RATE_LIMIT_MEDIUM_LIMIT: "6000"
+      RATE_LIMIT_LONG_LIMIT: "200000"
+    # ~0,7–1 GB por número (Chrome com WhatsApp Web); 2,5 GB = 2 números com folga.
+    mem_limit: 2560m
+    pids_limit: 2048
+    shm_size: "1gb"
+    volumes:
+      - openwa-data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:2785/api/health/ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  gateway:
+    image: khub-wa-gateway:latest
+    container_name: khub-wa-gateway
+    restart: unless-stopped
+    init: true
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      PORT: "8080"
+    depends_on:
+      - openwa
+    volumes:
+      - wa-data:/data
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:8095:8080"
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+volumes:
+  wa-data:
+  openwa-data:

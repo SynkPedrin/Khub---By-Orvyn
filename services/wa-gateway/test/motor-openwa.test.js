@@ -1,0 +1,169 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { MotorOpenWA, estadoDoStatus, numeroDaMensagemOpenWa, tipoOpenWa } from '../src/motor-openwa.js';
+import { assinaturaOpenWaConfere } from '../src/http.js';
+
+const S = 'khub-c5b82d42-cd59-443e-bb3d-c0c8cbdad2a3';
+
+/** OpenWA falso: guarda as chamadas e responde como a API 0.25. */
+function openwaFalso({ status = 'qr_ready', envio } = {}) {
+  const st = { sessoes: [], webhooks: [], chamadas: [], status, chats: [], historico: {} };
+  const resp = (code, j) => ({ ok: code < 300, status: code, text: async () => JSON.stringify(j) });
+  const fetchImpl = async (url, init) => {
+    const u = new URL(url);
+    const p = u.pathname;
+    const corpo = init.body ? JSON.parse(init.body) : undefined;
+    st.chamadas.push({ m: init.method, p, corpo, chave: init.headers['X-API-Key'] });
+    if (init.method === 'GET' && p === '/api/sessions') return resp(200, st.sessoes);
+    if (init.method === 'POST' && p === '/api/sessions') {
+      const s = { id: 'owa-1', name: corpo.name, status: 'created' };
+      st.sessoes.push(s);
+      return resp(201, s);
+    }
+    if (p === '/api/sessions/owa-1/webhooks' && init.method === 'GET') return resp(200, st.webhooks);
+    if (p === '/api/sessions/owa-1/webhooks' && init.method === 'POST') { st.webhooks.push({ id: 'w1', ...corpo }); return resp(201, { id: 'w1' }); }
+    if (init.method === 'GET' && p === '/api/sessions/owa-1') return resp(200, { id: 'owa-1', name: S, status: st.status, phone: st.status === 'ready' ? '5518997053553' : null });
+    if (init.method === 'POST' && p === '/api/sessions/owa-1/start') { st.status = st.status === 'created' ? 'qr_ready' : st.status; return resp(200, { id: 'owa-1', status: st.status }); }
+    if (p === '/api/sessions/owa-1/qr') return resp(200, { qrCode: 'data:image/png;base64,QQ==', status: 'qr_ready' });
+    if (p === '/api/sessions/owa-1/messages/send-text') return envio ? envio(corpo) : resp(201, { messageId: 'true_5511900000001@c.us_ABC', timestamp: 1 });
+    if (p === '/api/sessions/owa-1/messages/send-image') return resp(201, { messageId: 'img-1', timestamp: 1 });
+    if (p === '/api/sessions/owa-1/chats') {
+      const off = Number(u.searchParams.get('offset'));
+      return resp(200, off ? [] : st.chats);
+    }
+    if (p.startsWith('/api/sessions/owa-1/messages/') && p.endsWith('/history')) {
+      const chat = decodeURIComponent(p.split('/')[5]);
+      return resp(200, st.historico[chat] || []);
+    }
+    if (p.endsWith('/phone')) return resp(200, { phone: '5511977776666' });
+    return resp(404, { message: 'rota falsa inexistente ' + p });
+  };
+  return { st, fetchImpl };
+}
+
+function motor(opts) {
+  const o = openwaFalso(opts);
+  const fila = { pub: [], publicar(id, tipo, dados) { this.pub.push({ id, tipo, dados }); }, de(t) { return this.pub.filter((x) => x.tipo === t); } };
+  const config = { openwa: { url: 'http://openwa:2785', chave: 'k'.repeat(32), webhookUrl: 'http://gateway:8080/openwa/eventos', webhookSegredo: 's'.repeat(32) }, historicoEsperaMs: 5, historicoEsperaMaxMs: 50, historicoPausaMs: 0 };
+  return { m: new MotorOpenWA({ config, fila, fetchImpl: o.fetchImpl }), fila, st: o.st };
+}
+
+test('estado, tipo e número: mapeamentos puros', () => {
+  assert.equal(estadoDoStatus('ready'), 'conectado');
+  assert.equal(estadoDoStatus('qr_ready'), 'aguardando_qr');
+  assert.equal(estadoDoStatus('authenticating'), 'iniciando');
+  assert.equal(estadoDoStatus('failed'), 'erro');
+  assert.equal(estadoDoStatus('disconnected'), 'desconectado');
+  assert.equal(tipoOpenWa('voice'), 'audio');
+  assert.equal(tipoOpenWa('location'), 'outro');
+  assert.equal(numeroDaMensagemOpenWa({ chatId: '5511999998888@c.us', kind: 'individual' }), '5511999998888');
+  assert.equal(numeroDaMensagemOpenWa({ chatId: '12345@lid', kind: 'individual', senderPhone: '5511977776666' }), '5511977776666');
+  assert.equal(numeroDaMensagemOpenWa({ chatId: '1203@g.us', isGroup: true }), null);
+  assert.equal(numeroDaMensagemOpenWa({ chatId: 'status@broadcast', kind: 'status' }), null);
+});
+
+test('iniciar: cria a sessão no OpenWA, registra o webhook assinado e devolve o QR', async () => {
+  const { m, st } = motor({ status: 'created' });
+  const e = await m.iniciar(S, { esperaMs: 3000 });
+  assert.equal(e.estado, 'aguardando_qr');
+  assert.equal(e.qr, 'data:image/png;base64,QQ==');
+  assert.equal(st.sessoes[0].name, S);
+  assert.equal(st.webhooks.length, 1);
+  assert.equal(st.webhooks[0].url, 'http://gateway:8080/openwa/eventos');
+  assert.ok(st.webhooks[0].events.includes('message.received'));
+  assert.equal(st.webhooks[0].secret, 's'.repeat(32));
+  assert.ok(st.chamadas.every((c) => c.chave === 'k'.repeat(32)));
+});
+
+test('envio para número que nunca escreveu: vai direto (sem licença) e devolve o providerId', async () => {
+  const { m, st } = motor({ status: 'ready' });
+  await m.iniciar(S, { esperaMs: 100 });
+  const r = await m.enviarTexto(S, { to: '5511900000001', texto: 'Olá' });
+  assert.equal(r.providerId, 'true_5511900000001@c.us_ABC');
+  const envio = st.chamadas.find((c) => c.p.endsWith('/send-text'));
+  assert.deepEqual(envio.corpo, { chatId: '5511900000001@c.us', text: 'Olá' });
+});
+
+test('envio: número sem WhatsApp vira 422 numero_invalido; sessão caída vira 409', async () => {
+  const { m } = motor({ status: 'ready', envio: async () => ({ ok: false, status: 422, text: async () => '{"message":"not on whatsapp"}' }) });
+  await m.iniciar(S, { esperaMs: 100 });
+  await assert.rejects(m.enviarTexto(S, { to: '5511900000001', texto: 'x' }), (e) => e.status === 422 && e.erro === 'numero_invalido');
+  const { m: m2 } = motor({ status: 'disconnected' });
+  await m2._owa(S, { criar: true });
+  await assert.rejects(m2.enviarTexto(S, { to: '5511900000001', texto: 'x' }), (e) => e.status === 409);
+});
+
+test('mídia: imagem vai em base64 sem o prefixo data:, com legenda', async () => {
+  const { m, st } = motor({ status: 'ready' });
+  await m.iniciar(S, { esperaMs: 100 });
+  await m.enviarMidia(S, { to: '5511900000001', tipo: 'imagem', mime: 'image/png', nome: 'a.png', legenda: 'oi', dataUrl: 'data:image/png;base64,AAAA' });
+  const c = st.chamadas.find((x) => x.p.endsWith('/send-image'));
+  assert.deepEqual(c.corpo, { chatId: '5511900000001@c.us', base64: 'AAAA', mimetype: 'image/png', filename: 'a.png', caption: 'oi' });
+});
+
+test('eventos: mensagem recebida, enviada pelo celular, @lid, grupo e ack viram o contrato do KHUB', async () => {
+  const { m, fila } = motor({ status: 'ready' });
+  await m.iniciar(S, { esperaMs: 100 });
+  const base = { sessionId: 'owa-1' };
+  await m.receberEvento({ ...base, event: 'message.received', data: { id: 'm1', chatId: '5511999998888@c.us', kind: 'individual', body: 'oi', type: 'text', timestamp: 100, fromMe: false, contact: { pushName: 'Ana' } } });
+  await m.receberEvento({ ...base, event: 'message.sent', data: { id: 'm2', chatId: '5511999998888@c.us', kind: 'individual', body: 'resposta', type: 'text', timestamp: 101, fromMe: true } });
+  await m.receberEvento({ ...base, event: 'message.received', data: { id: 'm3', chatId: '999@lid', kind: 'individual', body: 'lid', type: 'text', timestamp: 102, fromMe: false, senderPhone: '5511977776666' } });
+  await m.receberEvento({ ...base, event: 'message.received', data: { id: 'm4', chatId: '1203@g.us', isGroup: true, kind: 'group', body: 'grupo', type: 'text', timestamp: 103 } });
+  await m.receberEvento({ ...base, event: 'message.ack', data: { messageId: 'm2', status: 'read' } });
+  const msgs = fila.de('mensagem').map((x) => x.dados);
+  assert.equal(msgs.length, 3);
+  assert.deepEqual(msgs[0], { id: 'm1', numero: '5511999998888', deMim: false, texto: 'oi', tipo: 'texto', timestamp: 100, nomeContato: 'Ana' });
+  assert.equal(msgs[1].deMim, true);
+  assert.equal(msgs[2].numero, '5511977776666');
+  assert.deepEqual(fila.de('mensagem.status')[0].dados, { ids: ['m2'], estado: 'lido' });
+});
+
+test('eventos de sessão: QR novo, conectou e caiu chegam ao KHUB', async () => {
+  const { m, fila } = motor({ status: 'qr_ready' });
+  await m.iniciar(S, { esperaMs: 100 });
+  await m.receberEvento({ sessionId: 'owa-1', event: 'session.qr', data: { qr: 'data:image/png;base64,Qg==' } });
+  await m.receberEvento({ sessionId: 'owa-1', event: 'session.authenticated', data: { phone: '5518997053553', pushName: 'Dra' } });
+  await m.receberEvento({ sessionId: 'owa-1', event: 'session.disconnected', data: { reason: 'conflict' } });
+  assert.equal(fila.de('sessao.qr')[0].dados.qr, 'data:image/png;base64,Qg==');
+  const estados = fila.de('sessao.estado').map((x) => x.dados.estado);
+  assert.ok(estados.includes('conectado'));
+  assert.equal(estados.at(-1), 'desconectado');
+  assert.equal(fila.de('sessao.estado').find((x) => x.dados.estado === 'conectado').dados.numero, '5518997053553');
+});
+
+test('histórico: lê todas as conversas 1:1 (inclui @lid), mensagens em ordem e respeita a janela', async () => {
+  const { m, st, fila } = motor({ status: 'ready' });
+  await m.iniciar(S, { esperaMs: 100 });
+  const agora = Math.floor(Date.now() / 1000);
+  st.chats = [
+    { id: '5511999998888@c.us', name: 'Ana', isGroup: false, kind: 'individual', timestamp: agora },
+    { id: '999@lid', name: '+55 11 97777-6666', isGroup: false, kind: 'individual', timestamp: agora - 10 },
+    { id: '1203@g.us', name: 'Grupo', isGroup: true, kind: 'group', timestamp: agora },
+  ];
+  st.historico['5511999998888@c.us'] = [
+    { id: 'h2', body: 'segunda', type: 'text', timestamp: agora - 5, fromMe: true },
+    { id: 'h1', body: 'primeira', type: 'text', timestamp: agora - 50, fromMe: false },
+    { id: 'velha', body: 'fora da janela', type: 'text', timestamp: agora - 400 * 86400, fromMe: false },
+  ];
+  st.historico['999@lid'] = [{ id: 'l1', body: 'pelo lid', type: 'image', timestamp: agora - 20, fromMe: false }];
+  const { loteId } = m.iniciarHistorico(S, { dias: 365, maxPorChat: 5000 });
+  for (let i = 0; i < 100 && !fila.de('historico.lote').some((x) => x.dados.ultimo); i += 1) await new Promise((r) => setTimeout(r, 10));
+  const lote = fila.de('historico.lote').find((x) => x.dados.ultimo).dados;
+  assert.equal(lote.loteId, loteId);
+  assert.deepEqual(lote.progresso, { feitos: 2, total: 2 });
+  const ana = lote.chats.find((c) => c.numero === '5511999998888');
+  assert.equal(ana.nome, 'Ana');
+  assert.deepEqual(ana.mensagens.map((x) => x.id), ['h1', 'h2']);
+  const lid = lote.chats.find((c) => c.numero === '5511977776666');
+  assert.equal(lid.mensagens[0].tipo, 'imagem');
+  assert.equal(lid.nome, undefined); // nome que é só número não vira nome
+});
+
+test('assinatura do OpenWA: só passa HMAC-SHA256 do corpo cru com o segredo certo', () => {
+  const corpo = Buffer.from('{"event":"message.received"}');
+  const ok = 'sha256=' + crypto.createHmac('sha256', 'segredo-1234567890').update(corpo).digest('hex');
+  assert.equal(assinaturaOpenWaConfere(ok, 'segredo-1234567890', corpo), true);
+  assert.equal(assinaturaOpenWaConfere(ok, 'outro-segredo-123456', corpo), false);
+  assert.equal(assinaturaOpenWaConfere(undefined, 'segredo-1234567890', corpo), false);
+});
