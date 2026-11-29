@@ -13,6 +13,7 @@ import { analiseJsonSchema, analiseSchema, analisarHeuristica, contarObjecoes, e
 import { fragmentarMensagem, type ResultadoFragmentacao } from '../engines/message-chunker';
 import { confirmou, contextoAgenda, contextoAgendado, detectarPedidoAgenda, escolheuHorario, horaEscolhida, isoLocal, quandoPorExtenso, servicosCitados, slotNaHora } from '../engines/agenda-intent';
 import { avaliarRegras, separarAcoes } from '../engines/rules-engine';
+import { mensagemComNome } from '../../common/gatilhos-tag-agente';
 import { afirmaAgendamento, semAgendamentoInventado, semDescontoInventado, semDisponibilidadeInventada, semPerguntaDeCortesiaExtra, semPrecoInventado, validarNaturalidade } from '../engines/response-validator';
 import { KnowledgeService, type ConfiancaBusca } from '../knowledge/knowledge.service';
 import { fatosComoTexto, ProfileService, type DecisaoExtracao, type PerfilContexto } from './profile.service';
@@ -53,6 +54,8 @@ export interface EntradaCore {
   conversationId: string | null;
   contactId: string | null;
   contatoNome: string | null;
+  /** Tags do contato (condição de regra "contato tem a tag"). */
+  contatoTags?: string[];
   messageId: string | null;
   runId: string | null;
   /** Cronológico; a última mensagem é do contato. */
@@ -233,7 +236,7 @@ export class IntelligenceCoreService {
       // As ferramentas de agenda respeitam as faixas/fuso/feriados do agente.
       horario: cfg.horario,
     };
-    const disparadas = avaliarRegras(cfg.regras, { analise, mensagem: ultima, etapa: e.perfil.etapa, perfil: fatosComoTexto(e.perfil), jaDisparadas: e.regrasJaDisparadas });
+    const disparadas = avaliarRegras(cfg.regras, { analise, mensagem: ultima, etapa: e.perfil.etapa, perfil: fatosComoTexto(e.perfil), tags: e.contatoTags ?? [], jaDisparadas: e.regrasJaDisparadas });
     const sep = separarAcoes(disparadas);
     const acoes: ResultadoCore['regras']['acoes'] = [];
     let iniciarFollowup: string | null = null;
@@ -276,6 +279,13 @@ export class IntelligenceCoreService {
     });
 
     if (sep.silenciar) return fim({ decisao: 'silenciar', motivo: `regra: ${disparadas.filter((d) => d.acoes.some((x) => x.tipo === 'silenciar')).map((d) => d.nome).join(', ')}` });
+    // Regra com "enviar mensagem": responde EXATAMENTE o texto configurado (sem
+    // gerar). Com "transferir" junto, avisa e depois entrega para a equipe.
+    if (sep.mensagem) {
+      const texto = mensagemComNome(sep.mensagem, e.contatoNome);
+      const nomes = disparadas.filter((d) => d.acoes.some((x) => x.tipo === 'enviar_mensagem')).map((d) => d.nome).join(', ');
+      return fim({ decisao: sep.transferir ? 'transferir' : 'responder', motivo: sep.transferir ?? `regra: ${nomes}`, texto, textoBruto: texto, fragmentacao: fragmentarMensagem(texto, cfg.comunicacao.fragmentacao) });
+    }
     if (sep.transferir) return fim({ decisao: 'transferir', motivo: sep.transferir });
 
     // Pedido explícito não depende de o modelo executar a ferramenta corretamente.

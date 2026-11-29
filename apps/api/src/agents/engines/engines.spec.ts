@@ -178,6 +178,21 @@ describe('Motor de regras', () => {
     perfil: { orcamento: 'R$ 5 mil' },
     jaDisparadas: new Set(['r-uma']),
   });
+  it('condição "contato tem a tag" ignora maiúscula/acento; "diferente" = não tem', () => {
+    const regra = (operador: 'igual' | 'diferente' | 'existe', valor = 'Já é cliente') => [{ id: 't', nome: 't', ativo: true, logica: 'e' as const, umaVezPorConversa: false, condicoes: [{ campo: 'tag' as const, operador, valor }], acoes: [{ tipo: 'instrucao' as const, valor: 'x' }] }];
+    const comTag = { ...ctx(), tags: ['ja e cliente', 'vip'] };
+    expect(avaliarRegras(regra('igual'), comTag)).toHaveLength(1);
+    expect(avaliarRegras(regra('diferente'), comTag)).toHaveLength(0);
+    expect(avaliarRegras(regra('igual'), { ...ctx(), tags: [] })).toHaveLength(0);
+    expect(avaliarRegras(regra('existe', ''), { ...ctx(), tags: ['qualquer'] })).toHaveLength(1);
+  });
+  it('separarAcoes: "enviar mensagem" sai como texto fixo (a primeira vence)', () => {
+    const d = [{ regraId: 'a', nome: 'a', acoes: [{ tipo: 'enviar_mensagem' as const, valor: ' primeira ' }, { tipo: 'transferir' as const, valor: '' }] }, { regraId: 'b', nome: 'b', acoes: [{ tipo: 'enviar_mensagem' as const, valor: 'segunda' }] }];
+    const s = separarAcoes(d);
+    expect(s.mensagem).toBe('primeira');
+    expect(s.transferir).toBe('regra "a"');
+    expect(s.executaveis).toHaveLength(0);
+  });
   it('SE intenção = compra E interesse contém serviço ENTÃO instrução', () => {
     const d = avaliarRegras([{ id: 'r1', nome: 'qualificar', ativo: true, logica: 'e', umaVezPorConversa: false, condicoes: [{ campo: 'intencao', operador: 'igual', valor: 'compra' }, { campo: 'interesse', operador: 'contem', valor: 'serviço' }], acoes: [{ tipo: 'instrucao', valor: 'inicie a qualificação comercial' }] }], ctx());
     expect(separarAcoes(d).instrucoes).toEqual(['inicie a qualificação comercial']);

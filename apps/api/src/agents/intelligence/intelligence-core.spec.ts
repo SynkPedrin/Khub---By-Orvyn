@@ -162,6 +162,30 @@ describe('IntelligenceCore — ciclo de decisão', () => {
     expect(m2.llm.conversar).not.toHaveBeenCalled();
   });
 
+  it('regra com tag do contato + mensagem fixa + transferir: avisa com o texto exato e transfere, sem gerar', async () => {
+    const base = mesclarConfig(configPadrao(), { inteligencia: { analiseAtiva: false } });
+    const cfg = mesclarConfig(base, { regras: [{ id: 'rh', nome: 'quer humano (tag)', ativo: true, logica: 'e', umaVezPorConversa: false, condicoes: [{ campo: 'tag', operador: 'igual', valor: 'Atendimento Humano' }], acoes: [{ tipo: 'enviar_mensagem', valor: 'Oi, {{nome}}! Já chamei a nossa equipe, em instantes alguém te responde.' }, { tipo: 'transferir', valor: 'tag atendimento humano' }] }] });
+    const com = montar({ cfg });
+    const r = await com.core.processar(com.entrada('oi, alguém aí?', { contatoTags: ['atendimento humano', 'lead'] }));
+    expect(r.decisao).toBe('transferir');
+    expect(r.motivo).toBe('tag atendimento humano');
+    expect(r.texto).toBe('Oi, Ana! Já chamei a nossa equipe, em instantes alguém te responde.');
+    expect(r.fragmentacao.blocos.length).toBeGreaterThan(0);
+    expect(com.llm.conversar).not.toHaveBeenCalled();
+    // sem a tag, a regra não dispara e o agente segue normal
+    const sem = montar({ cfg, respostas: [resp('Oi! Como posso ajudar?')] });
+    expect((await sem.core.processar(sem.entrada('oi, alguém aí?', { contatoTags: ['lead'] }))).decisao).toBe('responder');
+  });
+
+  it('mensagem fixa sem transferir: responde o texto e continua com a IA', async () => {
+    const base = mesclarConfig(configPadrao(), { inteligencia: { analiseAtiva: false } });
+    const cfg = mesclarConfig(base, { regras: [{ id: 'end', nome: 'endereço', ativo: true, logica: 'e', umaVezPorConversa: false, condicoes: [{ campo: 'palavra_chave', operador: 'contem', valor: 'endereço|onde fica' }], acoes: [{ tipo: 'enviar_mensagem', valor: 'Ficamos na Rua X, 100 — Araçatuba.' }] }] });
+    const m = montar({ cfg });
+    const r = await m.core.processar(m.entrada('qual o endereço?'));
+    expect(r.decisao).toBe('responder');
+    expect(r.texto).toBe('Ficamos na Rua X, 100 — Araçatuba.');
+  });
+
   it('resposta vazia do modelo transfere para a equipe com mensagem explícita', async () => {
     const cfg = mesclarConfig(configPadrao(), { inteligencia: { analiseAtiva: false } });
     const m = montar({ cfg, respostas: [resp('')] });

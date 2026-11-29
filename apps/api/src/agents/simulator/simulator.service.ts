@@ -120,7 +120,7 @@ export class SimulatorService {
       agente: await tx.agent.findUnique({ where: { id: sim.agentId } }),
       tenant: await tx.tenant.findUnique({ where: { id: tenantId }, select: { nome: true, nicho: true, subespecialidade: true } }),
       intencoes: await tx.agentIntentCategory.findMany({ where: { ativo: true }, select: { chave: true, nome: true, descricao: true, exemplos: true } }),
-      contato: sessao.contactId ? await tx.contact.findUnique({ where: { id: sessao.contactId }, select: { nome: true } }) : null,
+      contato: sessao.contactId ? await tx.contact.findUnique({ where: { id: sessao.contactId }, select: { nome: true, tags: true } }) : null,
     }));
     if (!ctx.agente) throw new NotFoundException('agente inexistente');
     const efetivo = await this.efetivoPara(tenantId, ctx.agente, sessao.usarRascunho ?? true);
@@ -143,6 +143,7 @@ export class SimulatorService {
       conversationId: null,
       contactId: sessao.contactId ?? null,
       contatoNome: ctx.contato?.nome ?? null,
+      contatoTags: ctx.contato?.tags ?? [],
       messageId: null,
       runId: null,
       historico: historicoSim.map((m) => ({ autorTipo: m.de === 'contato' ? 'contato' : 'ia', corpo: m.texto })),

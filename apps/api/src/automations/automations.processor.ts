@@ -4,6 +4,7 @@ import { DelayedError, type Job } from 'bullmq';
 import { RunsService, FILA_PASSOS, type PassoJob } from './runs.service';
 import { TriggersService } from './triggers.service';
 import { FILA_GATILHOS, type GatilhoJob } from '../events/domain-events.service';
+import { GatilhosTagAgenteService } from '../crm/messaging/gatilhos-tag-agente.service';
 
 /** Worker dos PASSOS: um job = um nó. Retry/backoff vêm do BullMQ. */
 @Processor(FILA_PASSOS, { concurrency: 8 })
@@ -43,12 +44,23 @@ export class PassosProcessor extends WorkerHost {
 export class GatilhosProcessor extends WorkerHost {
   private readonly log = new Logger('Automations');
 
-  constructor(private readonly triggers: TriggersService) {
+  constructor(
+    private readonly triggers: TriggersService,
+    private readonly gatilhosTag: GatilhosTagAgenteService,
+  ) {
     super();
   }
 
   async process(job: Job<GatilhoJob>): Promise<void> {
     await this.triggers.processar(job.data);
+    // Tag entrou no contato: os agentes com "gatilho por tag" agem na hora
+    // (passar para a equipe / ligar a IA + mensagem), sem esperar o contato escrever.
+    if (job.data.evento === 'contact.tagged') {
+      const d = job.data.dados as { id?: unknown; tag?: unknown };
+      if (typeof d.id === 'string' && typeof d.tag === 'string') {
+        await this.gatilhosTag.aoTag(job.data.tenantId, d.id, d.tag, job.data.dedupeKey).catch((e: Error) => this.log.warn(`gatilho de tag do agente falhou: ${e.message}`));
+      }
+    }
   }
 
   @OnWorkerEvent('failed')

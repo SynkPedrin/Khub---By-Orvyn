@@ -7,7 +7,7 @@ import { ROTULO_ACAO_REGRA, ROTULO_CAMPO_PERFIL, ROTULO_CONDICAO, ROTULO_INTENCA
 import { BarraSalvar, Painel, Vazio } from '../kit';
 import { useSecaoConfig, type SecaoProps } from '../editor';
 
-const DE_CONDUTA: TipoAcaoRegra[] = ['instrucao', 'transferir', 'silenciar', 'consultar_base'];
+const DE_CONDUTA: TipoAcaoRegra[] = ['instrucao', 'enviar_mensagem', 'transferir', 'silenciar', 'consultar_base'];
 const DE_AUTOMACAO: TipoAcaoRegra[] = ['adicionar_tag', 'remover_tag', 'acionar_workflow', 'iniciar_followup', 'mover_etapa', 'notificar_equipe'];
 
 const OPCOES_FIXAS: Partial<Record<Condicao['campo'], { valor: string; rotulo: string }[]>> = {
@@ -158,7 +158,7 @@ function LinhaCondicao({ c, intencoes, objecoes, camposPerfil, onChange, onRemov
           {opcoes.map((o) => <option key={o.valor} value={o.valor}>{o.rotulo}</option>)}
         </select>
       ) : (
-        <input className="input h-9 min-w-[160px] flex-1" maxLength={200} value={c.valor} onChange={(e) => onChange({ ...c, valor: e.target.value })} placeholder={c.campo === 'palavra_chave' ? 'Ex.: desconto|promoção|mais barato' : 'Valor'} aria-label="Valor" />
+        <input className="input h-9 min-w-[160px] flex-1" maxLength={200} value={c.valor} onChange={(e) => onChange({ ...c, valor: e.target.value })} placeholder={c.campo === 'palavra_chave' ? 'Ex.: desconto|promoção|mais barato' : c.campo === 'tag' ? 'Nome da tag (ex.: atendimento humano)' : 'Valor'} aria-label="Valor" />
       ))}
       {onRemover && <button className="btn btn-ghost btn-icon btn-sm" aria-label="Remover condição" onClick={onRemover}><Icon name="close" size={13} /></button>}
     </div>
@@ -175,6 +175,11 @@ function LinhaAcao({ a, tipos, estrategias, workflows, onChange, onRemover }: { 
         <span className="self-center text-xs text-muted">O agente não responde esta mensagem.</span>
       ) : a.tipo === 'instrucao' ? (
         <textarea className="textarea min-h-[64px] flex-1" maxLength={1000} value={a.valor} onChange={(e) => onChange({ ...a, valor: e.target.value })} placeholder="Ex.: identifique o contexto da objeção e use só condições comerciais da base." aria-label="Instrução" />
+      ) : a.tipo === 'enviar_mensagem' ? (
+        <div className="flex-1">
+          <textarea className="textarea min-h-[72px] w-full" maxLength={1000} value={a.valor} onChange={(e) => onChange({ ...a, valor: e.target.value })} placeholder="Ex.: Oi, {{nome}}! Já chamei nossa equipe, em instantes alguém te responde por aqui. 💜" aria-label="Mensagem" />
+          <span className="mt-1 block text-xs text-muted">O agente responde exatamente este texto, sem gerar. {'{{nome}}'} vira o primeiro nome. Junto com “Transferir para humano”, avisa e depois transfere.</span>
+        </div>
       ) : a.tipo === 'iniciar_followup' ? (
         <select className="select h-9 flex-1" value={a.valor} onChange={(e) => onChange({ ...a, valor: e.target.value })} aria-label="Estratégia">
           <option value="">Escolha a estratégia</option>

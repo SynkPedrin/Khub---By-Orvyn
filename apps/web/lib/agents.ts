@@ -22,12 +22,12 @@ export type Dimensao = 'formalidade' | 'proximidade' | 'empatia' | 'objetividade
 export type CampoComportamento = 'abertura' | 'apresentacao' | 'perguntas' | 'necessidades' | 'conducao' | 'objecoes' | 'reclamacoes' | 'indecisos' | 'intencaoCompra' | 'encerramento' | 'quandoTransferir' | 'quandoSilenciar' | 'quandoConsultarBase' | 'quandoExecutarAcoes';
 
 export interface Condicao {
-  campo: 'intencao' | 'objecao' | 'sentimento' | 'urgencia' | 'temperatura' | 'etapa' | 'palavra_chave' | 'interesse' | 'perfil';
+  campo: 'intencao' | 'objecao' | 'sentimento' | 'urgencia' | 'temperatura' | 'etapa' | 'palavra_chave' | 'interesse' | 'perfil' | 'tag';
   chave?: string;
   operador: 'igual' | 'diferente' | 'contem' | 'existe' | 'nao_existe';
   valor: string;
 }
-export type TipoAcaoRegra = 'instrucao' | 'transferir' | 'silenciar' | 'adicionar_tag' | 'remover_tag' | 'acionar_workflow' | 'iniciar_followup' | 'mover_etapa' | 'notificar_equipe' | 'consultar_base';
+export type TipoAcaoRegra = 'instrucao' | 'transferir' | 'silenciar' | 'adicionar_tag' | 'remover_tag' | 'acionar_workflow' | 'iniciar_followup' | 'mover_etapa' | 'notificar_equipe' | 'consultar_base' | 'enviar_mensagem';
 export interface AcaoRegra {
   tipo: TipoAcaoRegra;
   valor: string;
@@ -112,6 +112,17 @@ export interface AgentConfig {
   modo?: ModoAgente;
   /** Público por tag (ADR-0059): só atende contatos com uma destas tags. Vazio = todos. */
   publico?: { tags: string[] };
+  /** "Quando colocarem a tag X": passar para a equipe ou ligar a IA, com mensagem (na hora). */
+  gatilhosTag: GatilhoTag[];
+}
+export interface GatilhoTag {
+  id: string;
+  tag: string;
+  acao: 'transferir' | 'ativar_ia';
+  /** Mensagem ao contato no momento (vazio = nenhuma). Aceita {{nome}}. */
+  mensagem: string;
+  removerTag: boolean;
+  ativo: boolean;
 }
 export type ModoAgente = 'automatico' | 'sugestivo';
 export type DiaSemanaAgente = 'dom' | 'seg' | 'ter' | 'qua' | 'qui' | 'sex' | 'sab';
@@ -784,6 +795,7 @@ export const ROTULO_ACAO_REGRA: Record<TipoAcaoRegra, string> = {
   mover_etapa: 'Mover etapa do funil',
   notificar_equipe: 'Notificar equipe',
   consultar_base: 'Consultar a base sobre',
+  enviar_mensagem: 'Responder com esta mensagem',
 };
 
 export const ROTULO_CONDICAO: Record<Condicao['campo'], string> = {
@@ -796,6 +808,7 @@ export const ROTULO_CONDICAO: Record<Condicao['campo'], string> = {
   palavra_chave: 'Mensagem',
   interesse: 'Interesse',
   perfil: 'Campo do perfil',
+  tag: 'Contato tem a tag',
 };
 
 export const ROTULO_OPERADOR: Record<Condicao['operador'], string> = { igual: 'é', diferente: 'não é', contem: 'contém', existe: 'existe', nao_existe: 'não existe' };

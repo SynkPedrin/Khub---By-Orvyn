@@ -20,6 +20,8 @@ export interface ContextoRegras {
   etapa: string | null;
   /** Fatos do perfil (campo → valor textual). */
   perfil: Record<string, string>;
+  /** Tags do contato (condição "contato tem a tag"). */
+  tags?: readonly string[];
   /** Regras já disparadas nesta conversa (para `umaVezPorConversa`). */
   jaDisparadas: ReadonlySet<string>;
 }
@@ -52,6 +54,8 @@ function valoresDoCampo(c: Condicao, ctx: ContextoRegras): string[] {
       return [ctx.mensagem];
     case 'perfil':
       return c.chave && ctx.perfil[c.chave] ? [ctx.perfil[c.chave]] : [];
+    case 'tag':
+      return [...(ctx.tags ?? [])];
   }
 }
 
@@ -92,20 +96,24 @@ export function separarAcoes(disparadas: RegraDisparada[]): {
   transferir: string | null;
   executaveis: (AcaoRegra & { regraId: string })[];
   consultarBase: string[];
+  /** Texto fixo de resposta (primeira regra com "enviar mensagem"). */
+  mensagem: string | null;
 } {
   const instrucoes: string[] = [];
   const executaveis: (AcaoRegra & { regraId: string })[] = [];
   const consultarBase: string[] = [];
   let silenciar = false;
   let transferir: string | null = null;
+  let mensagem: string | null = null;
   for (const d of disparadas) {
     for (const a of d.acoes) {
       if (a.tipo === 'instrucao' && a.valor.trim()) instrucoes.push(a.valor.trim());
       else if (a.tipo === 'silenciar') silenciar = true;
       else if (a.tipo === 'transferir') transferir ??= a.valor.trim() || `regra "${d.nome}"`;
       else if (a.tipo === 'consultar_base') consultarBase.push(a.valor.trim());
+      else if (a.tipo === 'enviar_mensagem') mensagem ??= a.valor.trim() || null;
       else executaveis.push({ ...a, regraId: d.regraId });
     }
   }
-  return { instrucoes, silenciar, transferir, executaveis, consultarBase };
+  return { instrucoes, silenciar, transferir, executaveis, consultarBase, mensagem };
 }

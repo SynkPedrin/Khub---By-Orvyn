@@ -8,6 +8,7 @@ import { Alternar, Gaveta, mensagemDeErro, useToast } from '../kit';
 import { useCamposAgente, type SecaoProps } from '../editor';
 import { Ferramentas } from '../secoes/Ferramentas';
 import { Followup } from '../secoes/Followup';
+import { GatilhosTag } from '../secoes/GatilhosTag';
 import { Permissoes } from '../secoes/Permissoes';
 import { Automacoes } from '../secoes/Automacoes';
 import { Conhecimento } from '../secoes/Conhecimento';
@@ -134,11 +135,12 @@ function EditorPrompt({ agente, catalogo, onAtualizado }: SecaoProps) {
 
 /* ------------------------------------------------------------ configurações */
 
-export type GavetaId = 'ferramentas' | 'followup' | 'permissoes' | 'automacoes' | 'conhecimento' | 'horario' | 'comunicacao' | 'identidade' | 'personalidade' | 'comportamento' | 'inteligencia' | 'memoria' | 'aprendizado' | 'versoes' | 'analytics' | 'logs' | 'simulador' | 'aovivo';
-export const GAVETA_IDS: readonly string[] = ['ferramentas', 'followup', 'permissoes', 'automacoes', 'conhecimento', 'horario', 'comunicacao', 'identidade', 'personalidade', 'comportamento', 'inteligencia', 'memoria', 'aprendizado', 'versoes', 'analytics', 'logs', 'simulador', 'aovivo'];
+export type GavetaId = 'ferramentas' | 'followup' | 'gatilhostag' | 'permissoes' | 'automacoes' | 'conhecimento' | 'horario' | 'comunicacao' | 'identidade' | 'personalidade' | 'comportamento' | 'inteligencia' | 'memoria' | 'aprendizado' | 'versoes' | 'analytics' | 'logs' | 'simulador' | 'aovivo';
+export const GAVETA_IDS: readonly string[] = ['ferramentas', 'followup', 'gatilhostag', 'permissoes', 'automacoes', 'conhecimento', 'horario', 'comunicacao', 'identidade', 'personalidade', 'comportamento', 'inteligencia', 'memoria', 'aprendizado', 'versoes', 'analytics', 'logs', 'simulador', 'aovivo'];
 const GAVETAS: Record<GavetaId, { titulo: string; C: ComponentType<SecaoProps>; largura?: string }> = {
   ferramentas: { titulo: 'Ferramentas do CRM', C: Ferramentas, largura: 'sm:w-[760px]' },
   followup: { titulo: 'Acompanhamento automático (follow-up)', C: Followup, largura: 'sm:w-[820px]' },
+  gatilhostag: { titulo: 'Gatilhos por tag', C: GatilhosTag, largura: 'sm:w-[760px]' },
   permissoes: { titulo: 'Transferência e permissões', C: Permissoes, largura: 'sm:w-[680px]' },
   automacoes: { titulo: 'Automações que o agente pode disparar', C: Automacoes },
   conhecimento: { titulo: 'Base de conhecimento', C: Conhecimento, largura: 'sm:w-[860px]' },
@@ -177,6 +179,7 @@ function Configuracoes({ gavetaInicial, ...props }: SecaoProps & { gavetaInicial
           itens={[
             { id: 'ferramentas', icone: 'bolt', titulo: 'Ferramentas do CRM', resumo: `${agente.ferramentas.length} ligada(s): contato, pipeline, agenda, tarefas…` },
             { id: 'followup', icone: 'refresh', titulo: 'Acompanhamento automático', resumo: 'Quando o contato para de responder' },
+            { id: 'gatilhostag', icone: 'tag', titulo: 'Gatilhos por tag', resumo: (agente.config.gatilhosTag ?? []).filter((g) => g.ativo).length ? `${(agente.config.gatilhosTag ?? []).filter((g) => g.ativo).length} ativo(s): tag → pausar IA/equipe ou ligar IA + mensagem` : 'Tag no contato → pausar a IA e passar para a equipe, com mensagem' },
             { id: 'permissoes', icone: 'users', titulo: 'Transferência humana e permissões', resumo: `${agente.config.permissoes.exigirConfirmacao.length} ação(ões) pedem aprovação` },
             { id: 'automacoes', icone: 'zap', titulo: 'Automações', resumo: 'Fluxos que o agente pode disparar' },
           ]}

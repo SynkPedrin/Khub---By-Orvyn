@@ -217,6 +217,7 @@ export class AgentRuntimeService {
         conversationId: conv.id,
         contactId: conv.contactId,
         contatoNome: ctx.contato?.nome ?? null,
+        contatoTags: ctx.contato?.tags ?? [],
         messageId,
         runId,
         historico,

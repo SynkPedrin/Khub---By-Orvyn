@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { gatilhoTagSchema } from '../../common/gatilhos-tag-agente';
 import { horarioSchema } from './horario';
 import { MODOS_AGENTE } from '../../common/modo-agente';
 
@@ -117,7 +118,7 @@ export const comportamentoSchema = z
 
 // ------------------------------------------------------------ regras SE/ENTÃO
 
-export const CAMPOS_CONDICAO = ['intencao', 'objecao', 'sentimento', 'urgencia', 'temperatura', 'etapa', 'palavra_chave', 'interesse', 'perfil'] as const;
+export const CAMPOS_CONDICAO = ['intencao', 'objecao', 'sentimento', 'urgencia', 'temperatura', 'etapa', 'palavra_chave', 'interesse', 'perfil', 'tag'] as const;
 export const OPERADORES = ['igual', 'diferente', 'contem', 'existe', 'nao_existe'] as const;
 export const TIPOS_ACAO_REGRA = [
   'instrucao',
@@ -130,6 +131,8 @@ export const TIPOS_ACAO_REGRA = [
   'mover_etapa',
   'notificar_equipe',
   'consultar_base',
+  /** Responde com ESTE texto (sem gerar). Com "transferir" na mesma regra: avisa e depois transfere. */
+  'enviar_mensagem',
 ] as const;
 export type TipoAcaoRegra = (typeof TIPOS_ACAO_REGRA)[number];
 
@@ -328,6 +331,8 @@ export const agentConfigSchema = z
     crm: crmSchema.default({}),
     permissoes: permissoesSchema.default({}),
     horario: horarioSchema.default({}),
+    /** "Quando colocarem a tag X": passar para a equipe ou ligar a IA, com mensagem (common/gatilhos-tag-agente.ts). */
+    gatilhosTag: z.array(gatilhoTagSchema).max(20).default([]),
   })
   .strict();
 
