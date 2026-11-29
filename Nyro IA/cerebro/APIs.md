@@ -268,3 +268,10 @@ Canais ([[PRD]] §10.3): inbox, Kanban, execução de automação ao vivo.
 ## Onboarding KROMA — `/v1/agency/onboarding` (ADR-0054)
 Autenticado (membro de agência); controller `@SkipAudit` com auditoria manual; erros RFC 7807 (`onboarding_duplicado` 409 · `onboarding_pendencias` 409 com lista · `genna_nao_conectado` 409).
 `GET /` visão executiva (filtros: status, etapa, responsavelId, cliente, de/ate, prioridade) · `POST /` iniciar `{clientAccountId, escopo, responsavelId?}` · `GET/PATCH /:id` (escopo por member → aprovação pendente) · `PUT /:id/conhecimento/:secao` + `GET .../historico` · `POST/PATCH /:id/reunioes[/:mid]` · `POST /:id/tarefas/gerar` `{atribuicoes:{papel:memberId}}` · `POST /:id/relatorios/genna` `{perfil, ferramenta, argumentos?}` + `GET /:id/relatorios` · `PUT /:id/agente` + `POST /:id/agente/testes` (um cenário por chamada) · `GET /:id/conferencia` · `POST /:id/verificacoes/:chave` `{status, evidencias?, semEvidencia?}` · `POST /:id/aprovacoes` + `POST .../aprovacoes/:aid/decisao` · `POST /:id/finalizar` (só owner/admin; transacional; idempotente).
+
+### Aprovações — regras de equipe e aviso ([[Arquitetura|ADR-0059]])
+- `GET /v1/aprovacoes/clientes` (membro de agência): `[{clienteId, tenantId, nome, pendente, ajustes, recusado, rascunhos, aprovadasSemana, ultimaAtividade}]`, ordenado por quem precisa da equipe.
+- `GET /v1/aprovacoes/resumo` → `equipe` = membro da agência dona da subconta (sem agência: `automations.write`).
+- `POST/PATCH/DELETE /v1/aprovacoes…` (criar, editar, arquivos, enviar, apagar): só equipe (403 para o cliente).
+- `PATCH /v1/aprovacoes/:id` → `{ok, alterados, enviada}`; peça enviada ganha linha "✏️ Atualizou …" no histórico, sem aviso.
+- `POST /v1/aprovacoes/:id/enviar` → `{ok, versao, avisados, celulares, semCliente}`; avisa só membros do cliente.

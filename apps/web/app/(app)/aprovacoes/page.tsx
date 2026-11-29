@@ -7,12 +7,15 @@ import { Icon } from '@/components/icons';
 import { SkeletonRows } from '@/components/kit';
 import { ImagemProtegida, StatusPill, fmtDataHora, fmtRelativo } from '@/components/mobile/ui';
 import { PreviaPeca } from '@/components/aprovacoes/PreviaPeca';
+import { PreviaPost } from '@/components/aprovacoes/PreviaPost';
+import { useAuth } from '@/lib/auth';
 import { ApiError } from '@/lib/api-error';
 import {
   aprovacoes,
   prepararArquivo,
   ROTULO_STATUS_EQUIPE,
   ROTULO_TIPO,
+  textoDoEnvio,
   urlArquivo,
   type AprovacaoDetalhe,
   type AprovacaoResumo,
@@ -149,22 +152,30 @@ function Painel({ id, equipe, onFechar, onMudou, onCriada }: { id: string | null
   const [comentario, setComentario] = useState('');
   const [erro, setErro] = useState('');
   const [ok, setOk] = useState('');
+  const [aviso, setAviso] = useState('');
+  // Peça enviada abre na prévia (como o cliente vê); rascunho abre no editor.
+  const [aba, setAba] = useState<'previa' | 'editar'>('editar');
+  const [ampliada, setAmpliada] = useState<string | null>(null);
+  const abaDefinida = useRef<string | null>(null);
+  const { user } = useAuth();
+  const marca = user?.empresa || 'Cliente';
   const arquivoRef = useRef<HTMLInputElement>(null);
 
   const carregar = useCallback(async () => {
-    if (!id) { setDet(null); setForm(vazio()); return; }
+    if (!id) { setDet(null); setForm(vazio()); setAba('editar'); return; }
     try {
       const d = await aprovacoes.detalhe(id);
       setDet(d);
+      if (abaDefinida.current !== id) { abaDefinida.current = id; setAba(d.enviadaEm || d.status === 'aprovado' ? 'previa' : 'editar'); }
       setForm({ tipo: d.tipo, titulo: d.titulo, descricao: d.descricao ?? '', conteudo: d.conteudo ?? '', legenda: d.legenda ?? '', linkExterno: d.linkExterno ?? '', canal: d.canal ?? '', publicarEm: paraInput(d.publicarEm), prazoEm: paraInput(d.prazoEm) });
     } catch {
       setErro('Peça não encontrada.');
     }
   }, [id]);
-  useEffect(() => { setErro(''); setOk(''); void carregar(); }, [carregar]);
+  useEffect(() => { setErro(''); setOk(''); setAviso(''); void carregar(); }, [carregar]);
 
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onFechar(); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { if (document.querySelector('[aria-label="Imagem em tela cheia"]')) setAmpliada(null); else onFechar(); } };
     document.addEventListener('keydown', esc);
     return () => document.removeEventListener('keydown', esc);
   }, [onFechar]);
@@ -189,8 +200,8 @@ function Painel({ id, equipe, onFechar, onMudou, onCriada }: { id: string | null
         onCriada(r.id);
         return r.id;
       }
-      await aprovacoes.atualizar(id, dados());
-      setOk('Alterações salvas.');
+      const r = await aprovacoes.atualizar(id, dados());
+      setOk(r.enviada && r.alterados?.length ? 'Alterações salvas. O cliente já vê a peça atualizada (sem novo aviso; a mudança fica no histórico).' : 'Alterações salvas.');
       onMudou();
       await carregar();
       return id;
@@ -231,12 +242,14 @@ function Painel({ id, equipe, onFechar, onMudou, onCriada }: { id: string | null
 
   const enviar = async () => {
     if (!id) return;
-    setEnviando(true); setErro(''); setOk('');
+    setEnviando(true); setErro(''); setOk(''); setAviso('');
     try {
       await aprovacoes.atualizar(id, dados());
       const r = await aprovacoes.enviar(id, msgEnvio.trim() || undefined);
       setMsgEnvio('');
-      setOk(`Enviado ao cliente${r.versao > 1 ? ` (versão ${r.versao})` : ''}. ${r.celulares > 0 ? `Aviso entregue em ${r.celulares} celular${r.celulares > 1 ? 'es' : ''}.` : 'O cliente ainda não ativou os avisos no celular; ele verá no app e no sino.'}`);
+      const t = textoDoEnvio(r);
+      if (t.tom === 'ok') setOk(t.texto); else setAviso(t.texto);
+      setAba('previa');
       onMudou();
       await carregar();
     } catch (e) {
@@ -290,9 +303,32 @@ function Painel({ id, equipe, onFechar, onMudou, onCriada }: { id: string | null
         <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
           {erro && <p role="alert" className="rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger">{erro}</p>}
           {ok && <p role="status" className="rounded-xl bg-success-soft px-3 py-2 text-sm text-success">{ok}</p>}
+          {aviso && <p role="status" className="rounded-xl border border-warning-border bg-warning-soft px-3 py-2 text-sm text-warning">{aviso}</p>}
 
-          {editavel ? (
+          {id && det && editavel && (
+            <div className="grid grid-cols-2 gap-1 rounded-2xl bg-surface2 p-1" role="tablist" aria-label="Modo">
+              {([['previa', 'eye', 'Prévia (como o cliente vê)'], ['editar', 'edit', 'Editar']] as const).map(([k, ic, rot]) => (
+                <button key={k} type="button" role="tab" aria-selected={aba === k} onClick={() => setAba(k)} className={`flex items-center justify-center gap-1.5 rounded-xl py-2 text-sm font-semibold transition ${aba === k ? 'bg-surface text-fg shadow-sm' : 'text-muted hover:text-fg'}`}>
+                  <Icon name={ic} size={15} /> {rot}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {id && det && (!editavel || aba === 'previa') ? (
+            <div className="space-y-3">
+              <PreviaPost p={{ ...det, ...(editavel ? { ...dados(), publicarEm: dados().publicarEm ?? null, legenda: form.legenda || null, conteudo: form.conteudo || null, descricao: form.descricao || null } : {}) } as Parameters<typeof PreviaPost>[0]['p']} marca={marca} onAmpliar={setAmpliada} />
+              {det.prazoEm && det.status === 'pendente' && <p className="text-center text-xs text-muted">Prazo para o cliente responder: {fmtDataHora(det.prazoEm)}</p>}
+              {editavel && det.enviadaEm && <p className="text-center text-xs text-muted">Precisa mudar algo? Use <button type="button" className="font-semibold text-brand underline-offset-2 hover:underline" onClick={() => setAba('editar')}>Editar</button>: o cliente vê a mudança na hora, sem novo aviso.</p>}
+            </div>
+          ) : editavel ? (
             <div className="space-y-4">
+              {det?.enviadaEm && (
+                <p className="flex gap-2 rounded-xl border border-info-border bg-info-soft px-3 py-2 text-[13px] text-info">
+                  <Icon name="info" size={15} className="mt-0.5 shrink-0" />
+                  <span>O cliente já recebeu esta peça{det.status === 'pendente' ? ' e ainda não respondeu' : ''}. O que você salvar aparece para ele na hora, <strong>sem novo aviso</strong>, e fica registrado no histórico.{det.status !== 'pendente' ? ' Para avisar, salve e use "Enviar nova versão".' : ''}</span>
+                </p>
+              )}
               <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Tipo de peça">
                 {(['arte', 'roteiro', 'video', 'outro'] as TipoAprovacao[]).map((t) => (
                   <button key={t} type="button" role="radio" aria-checked={tipo === t} onClick={() => setForm({ ...form, tipo: t })} className={`rounded-xl py-2 text-sm font-semibold transition ${tipo === t ? 'bg-brand text-on-brand' : 'bg-surface2 text-muted hover:text-fg'}`}>
@@ -358,19 +394,6 @@ function Painel({ id, equipe, onFechar, onMudou, onCriada }: { id: string | null
                 </div>
               )}
             </div>
-          ) : det ? (
-            <div className="space-y-4">
-              {det.arquivos.filter((a) => a.mime.startsWith('image/')).map((a) => (
-                <ImagemProtegida key={a.id} src={urlArquivo(det.id, a.id)} alt={a.nome} className="w-full rounded-2xl bg-surface2 object-contain" />
-              ))}
-              {det.arquivos.filter((a) => a.mime === 'application/pdf').map((a) => (
-                <a key={a.id} href={urlArquivo(det.id, a.id)} target="_blank" rel="noreferrer" className="flex items-center gap-2 rounded-xl bg-surface2 p-3 text-sm"><Icon name="file" size={16} /> {a.nome}</a>
-              ))}
-              {det.linkExterno && <a href={det.linkExterno} target="_blank" rel="noreferrer noopener" className="flex items-center gap-2 rounded-xl bg-brand-soft p-3 text-sm font-semibold text-brand"><Icon name="external" size={16} /> Abrir material</a>}
-              {det.conteudo && <div className="whitespace-pre-wrap rounded-2xl bg-surface2 p-4 text-sm leading-relaxed">{det.conteudo}</div>}
-              {det.legenda && <div><p className="mb-1 text-xs font-semibold uppercase text-muted">Legenda</p><p className="whitespace-pre-wrap text-sm">{det.legenda}</p></div>}
-              {det.descricao && <p className="whitespace-pre-wrap text-sm text-muted">{det.descricao}</p>}
-            </div>
           ) : (
             id && <SkeletonRows rows={4} label="Carregando peça" />
           )}
@@ -427,6 +450,12 @@ function Painel({ id, equipe, onFechar, onMudou, onCriada }: { id: string | null
           )}
         </footer>
       </aside>
+      {ampliada && det && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/95" role="dialog" aria-modal="true" aria-label="Imagem em tela cheia" onClick={() => setAmpliada(null)}>
+          <ImagemProtegida src={urlArquivo(det.id, ampliada)} alt={det.titulo} className="max-h-full max-w-full object-contain" />
+          <button type="button" aria-label="Fechar" className="absolute right-4 top-4 grid h-11 w-11 place-items-center rounded-full bg-white/15 text-white"><Icon name="close" size={22} /></button>
+        </div>
+      )}
     </div>
   );
 }

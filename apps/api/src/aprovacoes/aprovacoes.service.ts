@@ -1,9 +1,10 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../common/notifications.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { PushService } from '../push/push.service';
+import { AgencyService } from '../agency/agency.service';
 
 type Tx = Prisma.TransactionClient;
 
@@ -59,6 +60,30 @@ interface LinhaLista {
 
 const LIMITE_LISTA = 300;
 
+interface LinhaAtual {
+  tipo: TipoAprovacao; titulo: string; status: StatusAprovacao; versao: number; enviadaEm: Date | null; criadoPor: string | null;
+  conteudo: string | null; linkExterno: string | null; legenda: string | null; descricao: string | null; canal: string | null;
+  publicarEm: Date | null; prazoEm: Date | null; qtdArquivos: number;
+}
+
+/** Campos que a edição muda DE VERDADE (texto aparado; datas comparadas pelo instante). */
+export function camposAlterados(atual: Pick<LinhaAtual, 'tipo' | 'titulo' | 'descricao' | 'conteudo' | 'legenda' | 'linkExterno' | 'canal' | 'publicarEm' | 'prazoEm'>, d: Partial<DadosAprovacao>): string[] {
+  const LIM: Record<string, number> = { titulo: 200, descricao: 2000, conteudo: 20000, legenda: 5000, linkExterno: 1000, canal: 60 };
+  const out: string[] = [];
+  if (d.tipo !== undefined && d.tipo !== atual.tipo) out.push('tipo');
+  for (const k of ['titulo', 'descricao', 'conteudo', 'legenda', 'linkExterno', 'canal'] as const) {
+    if (d[k] === undefined) continue;
+    if ((texto(d[k] as string | null, LIM[k]) ?? null) !== (atual[k] ?? null)) out.push(k);
+  }
+  for (const k of ['publicarEm', 'prazoEm'] as const) {
+    if (d[k] === undefined) continue;
+    const novo = d[k] ? new Date(d[k] as string).getTime() : null;
+    const velho = atual[k] ? new Date(atual[k] as Date).getTime() : null;
+    if (novo !== velho) out.push(k);
+  }
+  return out;
+}
+
 function texto(v: string | null | undefined, max: number): string | null {
   if (v === undefined || v === null) return null;
   const t = v.trim();
@@ -72,13 +97,34 @@ function data(v: string | null | undefined): Date | null {
 }
 const ROTULO_TIPO: Record<TipoAprovacao, string> = { arte: 'Arte', roteiro: 'Roteiro', video: 'Vídeo', outro: 'Peça' };
 
+/** Rótulos dos campos para o histórico "a equipe atualizou: …". */
+const ROTULO_CAMPO: Record<string, string> = {
+  tipo: 'tipo', titulo: 'título', descricao: 'observação', conteudo: 'texto', legenda: 'legenda',
+  linkExterno: 'link', canal: 'canal', publicarEm: 'data de publicação', prazoEm: 'prazo',
+};
+
+/** Resumo de aprovações de UMA subconta para o master (app mobile › Clientes). */
+export interface ResumoCliente {
+  clienteId: string;
+  tenantId: string;
+  nome: string;
+  pendente: number;
+  ajustes: number;
+  recusado: number;
+  rascunhos: number;
+  aprovadasSemana: number;
+  ultimaAtividade: Date | null;
+}
+
 /**
  * Aprovações do cliente (db/085).
  *
- * A equipe monta a peça (rascunho), anexa arte ou escreve o roteiro e ENVIA.
- * Enviar avisa todo mundo da subconta (sino + celular, quem ativou). O cliente
- * aprova, pede ajustes ou recusa pelo app mobile; a resposta volta para quem
- * criou. Reenviar depois de ajuste sobe a versão e avisa de novo.
+ * A EQUIPE (quem é da agência dona da subconta; sem agência, quem tem
+ * `automations.write`) monta a peça, anexa a arte ou escreve o roteiro e ENVIA.
+ * Só o pessoal do CLIENTE é avisado, e só de conteúdo novo para aprovar (peça
+ * nova ou nova versão). Editar uma peça já enviada não avisa ninguém: a mudança
+ * fica no histórico. O cliente aprova, pede ajustes ou recusa; a resposta volta
+ * para quem criou.
  */
 @Injectable()
 export class AprovacoesService {
@@ -89,7 +135,61 @@ export class AprovacoesService {
     private readonly notificacoes: NotificationsService,
     private readonly realtime: RealtimeService,
     private readonly push: PushService,
+    @Optional() private readonly agencia?: AgencyService,
   ) {}
+
+  /**
+   * Quem é "equipe" nesta subconta: membro da agência dona dela. Subconta sem
+   * agência (cliente direto) cai na permissão (`automations.write`). Assim o
+   * admin do CLIENTE não vira equipe só por ter papel alto.
+   */
+  async ehEquipe(tenantId: string, identityId: string, temPermissaoEquipe: boolean): Promise<boolean> {
+    const [r] = await this.prisma.$queryRaw<{ agencia: boolean; temAgencia: boolean }[]>`
+      SELECT EXISTS (
+               SELECT 1 FROM agency_client_accounts ac JOIN agency_members am ON am.agency_id = ac.agency_id
+               WHERE ac.tenant_id = ${tenantId}::uuid AND ac.status <> 'archived' AND am.identity_id = ${identityId}::uuid
+             ) AS agencia,
+             EXISTS (SELECT 1 FROM agency_client_accounts ac WHERE ac.tenant_id = ${tenantId}::uuid AND ac.status <> 'archived') AS "temAgencia"`;
+    return !!r?.agencia || (!r?.temAgencia && temPermissaoEquipe);
+  }
+
+  /** Bloqueia escrita de quem não é equipe (o cliente só responde e comenta). */
+  async exigirEquipe(tenantId: string, identityId: string, temPermissaoEquipe: boolean): Promise<void> {
+    if (!(await this.ehEquipe(tenantId, identityId, temPermissaoEquipe))) throw new ForbiddenException('Só a equipe da agência monta e edita as peças. Você pode aprovar, pedir ajuste ou comentar.');
+  }
+
+  /** Membros do CLIENTE (fora da agência dona da subconta), menos `exceto`. */
+  private async membrosDoCliente(tx: Tx, tenantId: string, exceto: string): Promise<string[]> {
+    const r = await tx.$queryRaw<{ identity_id: string }[]>`
+      SELECT m.identity_id FROM memberships m
+      WHERE m.tenant_id = ${tenantId}::uuid AND m.identity_id <> ${exceto}::uuid
+        AND NOT EXISTS (
+          SELECT 1 FROM agency_client_accounts ac JOIN agency_members am ON am.agency_id = ac.agency_id
+          WHERE ac.tenant_id = m.tenant_id AND am.identity_id = m.identity_id
+        )`;
+    return r.map((x) => x.identity_id);
+  }
+
+  /** Painel do master no celular: cada subconta que ele vê, com o que está parado em aprovação. */
+  async porCliente(identityId: string): Promise<ResumoCliente[]> {
+    if (!this.agencia) return [];
+    const clientes = await this.agencia.seletor(identityId);
+    const out: ResumoCliente[] = [];
+    for (const c of clientes) {
+      if (c.status === 'archived') continue;
+      const [r] = await this.prisma.withTenant(c.tenantId, (tx) => tx.$queryRaw<Omit<ResumoCliente, 'clienteId' | 'tenantId' | 'nome'>[]>`
+        SELECT count(*) FILTER (WHERE enviada_em IS NOT NULL AND status = 'pendente')::int AS pendente,
+               count(*) FILTER (WHERE enviada_em IS NOT NULL AND status = 'ajustes')::int AS ajustes,
+               count(*) FILTER (WHERE enviada_em IS NOT NULL AND status = 'recusado')::int AS recusado,
+               count(*) FILTER (WHERE enviada_em IS NULL)::int AS rascunhos,
+               count(*) FILTER (WHERE status = 'aprovado' AND respondido_em > now() - interval '7 days')::int AS "aprovadasSemana",
+               max(updated_at) AS "ultimaAtividade"
+        FROM aprovacoes WHERE tenant_id = ${c.tenantId}::uuid`);
+      out.push({ clienteId: c.id, tenantId: c.tenantId, nome: c.nome, ...(r ?? { pendente: 0, ajustes: 0, recusado: 0, rascunhos: 0, aprovadasSemana: 0, ultimaAtividade: null }) });
+    }
+    // Quem precisa da equipe primeiro (ajustes/recusas), depois quem espera o cliente.
+    return out.sort((a, b) => b.ajustes + b.recusado - (a.ajustes + a.recusado) || b.pendente - a.pendente || a.nome.localeCompare(b.nome));
+  }
 
   // ── Leitura ─────────────────────────────────────────────────────────────
 
@@ -173,12 +273,13 @@ export class AprovacoesService {
     return { id: r!.id };
   }
 
-  async atualizar(tenantId: string, id: string, d: Partial<DadosAprovacao>) {
-    await this.prisma.withTenant(tenantId, async (tx) => {
+  async atualizar(tenantId: string, id: string, d: Partial<DadosAprovacao>, identityId?: string) {
+    return this.prisma.withTenant(tenantId, async (tx) => {
       const atual = await this.exigir(tx, tenantId, id);
       if (atual.status === 'aprovado') throw new ConflictException('Peça já aprovada: crie uma nova versão em vez de editar.');
       const titulo = d.titulo !== undefined ? texto(d.titulo, 200) : undefined;
       if (titulo === null) throw new BadRequestException('Dê um título para a peça.');
+      const mudou = camposAlterados(atual, { ...d, ...(titulo !== undefined ? { titulo } : {}) });
       await tx.$executeRaw`
         UPDATE aprovacoes SET
           tipo = coalesce(${d.tipo ?? null}::text, tipo),
@@ -192,11 +293,23 @@ export class AprovacoesService {
           prazo_em = CASE WHEN ${d.prazoEm !== undefined}::boolean THEN ${data(d.prazoEm)}::timestamptz ELSE prazo_em END,
           updated_at = now()
         WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid`;
+      // Peça que o cliente já recebeu: a edição fica registrada (sem aviso — só conteúdo novo avisa).
+      if (atual.enviadaEm && mudou.length && identityId) {
+        await this.registrarEdicao(tx, tenantId, id, identityId, `Atualizou ${mudou.map((c) => ROTULO_CAMPO[c] ?? c).join(', ')}`, atual.versao);
+      }
+      return { ok: true, alterados: mudou, enviada: !!atual.enviadaEm };
     });
-    return { ok: true };
   }
 
-  async adicionarArquivo(tenantId: string, id: string, a: { nome: string; mime: string; base64: string }) {
+  /** Histórico de edição feita pela equipe depois do envio (comentário sem ação). */
+  private async registrarEdicao(tx: Tx, tenantId: string, id: string, identityId: string, textoEdicao: string, versao: number) {
+    const nome = await this.nomeDe(tx, identityId);
+    await tx.$executeRaw`
+      INSERT INTO aprovacao_comentarios (tenant_id, aprovacao_id, autor_id, autor_nome, texto, versao)
+      VALUES (${tenantId}::uuid, ${id}::uuid, ${identityId}::uuid, ${nome}, ${`✏️ ${textoEdicao}`.slice(0, 2000)}, ${versao})`;
+  }
+
+  async adicionarArquivo(tenantId: string, id: string, a: { nome: string; mime: string; base64: string }, identityId?: string) {
     if (!(MIMES_ARQUIVO as readonly string[]).includes(a.mime)) throw new BadRequestException('Formato não aceito: envie JPG, PNG, WEBP, GIF ou PDF.');
     const dados = Buffer.from(a.base64.replace(/^data:[^;]+;base64,/, ''), 'base64');
     if (dados.length === 0) throw new BadRequestException('Arquivo vazio.');
@@ -212,15 +325,17 @@ export class AprovacoesService {
         VALUES (${tenantId}::uuid, ${id}::uuid, ${nome}, ${a.mime}, ${dados.length}, ${dados}, ${n})
         RETURNING id`;
       await tx.$executeRaw`UPDATE aprovacoes SET updated_at = now() WHERE id = ${id}::uuid`;
+      if (atual.enviadaEm && identityId) await this.registrarEdicao(tx, tenantId, id, identityId, `Anexou ${nome}`, atual.versao);
       return { id: r!.id, nome, mime: a.mime, tamanho: dados.length };
     }, { timeout: 30_000, maxWait: 10_000 });
   }
 
-  async removerArquivo(tenantId: string, id: string, arquivoId: string) {
+  async removerArquivo(tenantId: string, id: string, arquivoId: string, identityId?: string) {
     await this.prisma.withTenant(tenantId, async (tx) => {
       const atual = await this.exigir(tx, tenantId, id);
       if (atual.status === 'aprovado') throw new ConflictException('Peça já aprovada.');
-      await tx.$executeRaw`DELETE FROM aprovacao_arquivos WHERE aprovacao_id = ${id}::uuid AND id = ${arquivoId}::uuid`;
+      const apagados = await tx.$queryRaw<{ nome: string }[]>`DELETE FROM aprovacao_arquivos WHERE aprovacao_id = ${id}::uuid AND id = ${arquivoId}::uuid RETURNING nome`;
+      if (atual.enviadaEm && identityId && apagados[0]) await this.registrarEdicao(tx, tenantId, id, identityId, `Removeu ${apagados[0].nome}`, atual.versao);
     });
     return { ok: true };
   }
@@ -255,15 +370,15 @@ export class AprovacoesService {
           INSERT INTO aprovacao_comentarios (tenant_id, aprovacao_id, autor_id, autor_nome, texto, acao, versao)
           VALUES (${tenantId}::uuid, ${id}::uuid, ${identityId}::uuid, ${nome}, ${msg}, ${reenvio ? 'reenviado' : null}, ${versao})`;
       }
-      // Sino: todo membro da subconta, menos quem enviou.
-      const membros = await tx.$queryRaw<{ identity_id: string }[]>`
-        SELECT identity_id FROM memberships WHERE tenant_id = ${tenantId}::uuid AND identity_id <> ${identityId}::uuid`;
+      // Só o CLIENTE é avisado (sino + celular), e só aqui: conteúdo novo para aprovar.
+      // A equipe da agência não recebe aviso da própria peça.
+      const clientes = await this.membrosDoCliente(tx, tenantId, identityId);
       const titulo = `${ROTULO_TIPO[atual.tipo]} para aprovar${reenvio ? ` (versão ${versao})` : ''}`;
       const notificadas = [];
-      for (const m of membros) {
+      for (const clienteId of clientes) {
         notificadas.push(
           await this.notificacoes.criar(tx, tenantId, {
-            identityId: m.identity_id,
+            identityId: clienteId,
             tipo: 'aprovacao_pendente',
             titulo,
             detalhe: atual.titulo,
@@ -273,11 +388,11 @@ export class AprovacoesService {
           }),
         );
       }
-      return { titulo, peca: atual.titulo, notificadas, versao };
+      return { titulo, peca: atual.titulo, notificadas, versao, clientes };
     });
     for (const n of r.notificadas) this.realtime.publicar(tenantId, 'notification.created', { id: n.id, paraIdentityId: n.identityId });
-    const enviados = await this.push.enviar(tenantId, null, { titulo: r.titulo, corpo: r.peca, url: `/m/aprovacoes/${id}`, tag: `aprovacao-${id}` }, identityId);
-    return { ok: true, versao: r.versao, avisados: r.notificadas.length, celulares: enviados };
+    const enviados = await this.push.enviar(tenantId, r.clientes, { titulo: r.titulo, corpo: r.peca, url: `/m/aprovacoes/${id}`, tag: `aprovacao-${id}` });
+    return { ok: true, versao: r.versao, avisados: r.notificadas.length, celulares: enviados, semCliente: r.clientes.length === 0 };
   }
 
   // ── Resposta do cliente ─────────────────────────────────────────────────
@@ -327,8 +442,9 @@ export class AprovacoesService {
   // ── Apoio ───────────────────────────────────────────────────────────────
 
   private async exigir(tx: Tx, tenantId: string, id: string) {
-    const [a] = await tx.$queryRaw<{ tipo: TipoAprovacao; titulo: string; status: StatusAprovacao; versao: number; enviadaEm: Date | null; criadoPor: string | null; conteudo: string | null; linkExterno: string | null; legenda: string | null; descricao: string | null; qtdArquivos: number }[]>`
+    const [a] = await tx.$queryRaw<LinhaAtual[]>`
       SELECT tipo, titulo, status, versao, enviada_em AS "enviadaEm", criado_por AS "criadoPor", conteudo, link_externo AS "linkExterno", legenda, descricao,
+             canal, publicar_em AS "publicarEm", prazo_em AS "prazoEm",
              (SELECT count(*)::int FROM aprovacao_arquivos x WHERE x.aprovacao_id = a.id) AS "qtdArquivos"
       FROM aprovacoes a WHERE a.tenant_id = ${tenantId}::uuid AND a.id = ${id}::uuid FOR UPDATE`;
     if (!a) throw new NotFoundException('Aprovação não encontrada');

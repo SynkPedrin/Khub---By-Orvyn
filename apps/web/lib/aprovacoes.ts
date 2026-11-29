@@ -49,6 +49,19 @@ export interface AprovacaoDetalhe extends Omit<AprovacaoResumo, 'capaId' | 'capa
   comentarios: ComentarioAprovacao[];
 }
 
+/** Painel do master no celular: o que está parado em cada cliente (`GET /aprovacoes/clientes`). */
+export interface ResumoCliente {
+  clienteId: string;
+  tenantId: string;
+  nome: string;
+  pendente: number;
+  ajustes: number;
+  recusado: number;
+  rascunhos: number;
+  aprovadasSemana: number;
+  ultimaAtividade: string | null;
+}
+
 export interface ResumoAprovacoes { pendente: number; aprovado: number; ajustes: number; recusado: number; rascunhos: number; equipe: boolean }
 
 export interface DadosAprovacao {
@@ -78,17 +91,27 @@ const qs = (o: Record<string, string | undefined>) => {
   return s ? `?${s}` : '';
 };
 
+/** Texto do resultado do envio para a equipe (desktop e celular). */
+export function textoDoEnvio(r: { versao: number; avisados: number; celulares: number; semCliente?: boolean }): { texto: string; tom: 'ok' | 'aviso' } {
+  if (r.semCliente) return { tom: 'aviso', texto: `Enviado${r.versao > 1 ? ` (versão ${r.versao})` : ''}, mas ninguém do cliente tem acesso a esta conta ainda: convide a pessoa em Configurações › Equipe para ela receber o aviso.` };
+  const quem = r.avisados === 1 ? '1 pessoa do cliente' : `${r.avisados} pessoas do cliente`;
+  return { tom: 'ok', texto: `Enviado para ${quem}${r.versao > 1 ? ` (versão ${r.versao})` : ''}. ${r.celulares > 0 ? `Aviso entregue em ${r.celulares} celular${r.celulares > 1 ? 'es' : ''}.` : 'Ainda sem avisos ativados no celular: o cliente verá no app e no sino.'}` };
+}
+
 export const aprovacoes = {
   listar: (f: { status?: StatusAprovacao[]; tipo?: TipoAprovacao; busca?: string; visao?: Visao } = {}) =>
     req<AprovacaoResumo[]>(qs({ status: f.status?.join(','), tipo: f.tipo, busca: f.busca, visao: f.visao === 'cliente' ? 'cliente' : undefined })),
   resumo: (visao?: Visao) => req<ResumoAprovacoes>(`/resumo${qs({ visao: visao === 'cliente' ? 'cliente' : undefined })}`),
   detalhe: (id: string) => req<AprovacaoDetalhe>(`/${id}`),
   criar: (d: DadosAprovacao) => req<{ id: string }>('', { method: 'POST', body: JSON.stringify(d) }),
-  atualizar: (id: string, d: Partial<DadosAprovacao>) => req<{ ok: true }>(`/${id}`, { method: 'PATCH', body: JSON.stringify(d) }),
+  /** `enviada`: o cliente já recebeu — a mudança aparece para ele na hora, sem novo aviso (fica no histórico). */
+  atualizar: (id: string, d: Partial<DadosAprovacao>) => req<{ ok: true; alterados?: string[]; enviada?: boolean }>(`/${id}`, { method: 'PATCH', body: JSON.stringify(d) }),
   remover: (id: string) => req<{ ok: true }>(`/${id}`, { method: 'DELETE' }),
   anexar: (id: string, a: { nome: string; mime: string; base64: string }) => req<ArquivoAprovacao>(`/${id}/arquivos`, { method: 'POST', body: JSON.stringify(a) }),
   removerArquivo: (id: string, arquivoId: string) => req<{ ok: true }>(`/${id}/arquivos/${arquivoId}`, { method: 'DELETE' }),
-  enviar: (id: string, mensagem?: string) => req<{ ok: true; versao: number; avisados: number; celulares: number }>(`/${id}/enviar`, { method: 'POST', body: JSON.stringify({ mensagem }) }),
+  /** Avisa só o cliente. `semCliente`: ninguém do cliente tem acesso à subconta (ninguém foi avisado). */
+  enviar: (id: string, mensagem?: string) => req<{ ok: true; versao: number; avisados: number; celulares: number; semCliente?: boolean }>(`/${id}/enviar`, { method: 'POST', body: JSON.stringify({ mensagem }) }),
+  clientes: () => req<ResumoCliente[]>('/clientes'),
   responder: (id: string, acao: Resposta, comentario?: string) => req<{ ok: true; status: Resposta }>(`/${id}/responder`, { method: 'POST', body: JSON.stringify({ acao, comentario }) }),
   comentar: (id: string, texto: string) => req<{ ok: true }>(`/${id}/comentarios`, { method: 'POST', body: JSON.stringify({ texto }) }),
 };

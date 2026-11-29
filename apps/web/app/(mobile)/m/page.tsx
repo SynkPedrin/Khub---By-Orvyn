@@ -19,8 +19,11 @@ export default function InicioMobile() {
   const [pendentes, setPendentes] = useState<AprovacaoResumo[] | null>(null);
   const [compromissos, setCompromissos] = useState<Compromisso[] | null>(null);
   const [erro, setErro] = useState(false);
+  // Master/equipe: o que voltou do cliente (ajuste/recusa) nesta subconta.
+  const [equipe, setEquipe] = useState<{ acao: number; comCliente: number } | null>(null);
 
   const carregar = useCallback(() => {
+    aprovacoes.resumo().then((r) => setEquipe(r.equipe ? { acao: r.ajustes + r.recusado, comCliente: r.pendente } : null)).catch(() => undefined);
     aprovacoes.listar({ status: ['pendente'], visao: 'cliente' }).then(setPendentes).catch(() => setErro(true));
     const agora = new Date();
     const ate = new Date(agora.getTime() + 2 * 24 * 3600 * 1000);
@@ -51,8 +54,25 @@ export default function InicioMobile() {
 
       <BannerNotificacoes compacto />
 
-      {/* Pendências */}
-      <Link
+      {equipe && (
+        <div className="mb-5 grid grid-cols-2 gap-3">
+          <Link href="/m/aprovacoes" className="rounded-3xl border border-line bg-surface p-4 active:scale-[0.99]">
+            <span className={`block text-3xl font-bold ${equipe.acao ? 'text-info' : 'text-muted'}`}>{equipe.acao}</span>
+            <span className="mt-1 block text-sm font-bold">{equipe.acao === 1 ? 'Ajuste pedido' : 'Ajustes pedidos'}</span>
+            <span className="block text-xs text-muted">{equipe.comCliente} com o cliente</span>
+          </Link>
+          <Link href="/m/clientes" className="flex flex-col justify-between rounded-3xl border border-line bg-surface p-4 active:scale-[0.99]">
+            <Icon name="building" size={26} className="text-brand" />
+            <span>
+              <span className="block text-sm font-bold">Clientes</span>
+              <span className="block text-xs text-muted">Envios de cada um</span>
+            </span>
+          </Link>
+        </div>
+      )}
+
+      {/* Pendências (ponto de vista do cliente) */}
+      {!equipe && <Link
         href="/m/aprovacoes"
         className="mb-5 flex items-center gap-4 rounded-3xl border border-line bg-surface p-5 active:scale-[0.99]"
       >
@@ -64,11 +84,11 @@ export default function InicioMobile() {
           <span className="block text-sm text-muted">{pendentes?.length ? 'Artes e roteiros esperando sua resposta' : 'Tudo em dia por aqui'}</span>
         </span>
         <Icon name="chevronRight" size={20} className="text-muted" />
-      </Link>
+      </Link>}
 
       {erro && <p className="mb-4 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger">Não foi possível carregar. Puxe para atualizar ou tente mais tarde.</p>}
 
-      {pendentes === null ? (
+      {equipe ? null : pendentes === null ? (
         <Esqueleto linhas={2} />
       ) : (
         pendentes.length > 0 && (

@@ -63,6 +63,14 @@ const ABAS: { href: string; label: string; icon: IconName }[] = [
   { href: '/m/agenda', label: 'Agenda', icon: 'calendar' },
   { href: '/m/perfil', label: 'Perfil', icon: 'user' },
 ];
+/** Master/equipe da agência: gerencia envios de todos os clientes pelo celular. */
+const ABAS_AGENCIA: { href: string; label: string; icon: IconName }[] = [
+  { href: '/m', label: 'Início', icon: 'home' },
+  { href: '/m/clientes', label: 'Clientes', icon: 'building' },
+  { href: '/m/aprovacoes', label: 'Aprovações', icon: 'check2' },
+  { href: '/m/agenda', label: 'Agenda', icon: 'calendar' },
+  { href: '/m/perfil', label: 'Perfil', icon: 'user' },
+];
 
 export function MobileShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? '/m';
@@ -80,8 +88,11 @@ export function MobileShell({ children }: { children: ReactNode }) {
     else agency.meuContexto().catch(() => null).then((ctx) => router.replace(ctx ? '/agency' : '/dashboard'));
   }, [router]);
   const [pendentes, setPendentes] = useState(0);
+  const [agencia, setAgencia] = useState(false);
+  useEffect(() => { agency.meuContexto().then((c) => setAgencia(!!c)).catch(() => setAgencia(false)); }, []);
+  // Cliente: o que espera a resposta dele. Equipe: o que voltou com ajuste/recusa (ação da equipe).
   const carregar = useCallback(() => {
-    aprovacoes.resumo('cliente').then((r) => setPendentes(r.pendente)).catch(() => undefined);
+    aprovacoes.resumo().then((r) => setPendentes(r.equipe ? r.ajustes + r.recusado : r.pendente)).catch(() => undefined);
   }, []);
   useEffect(() => { carregar(); }, [carregar, pathname]);
   useEffect(() => {
@@ -107,7 +118,7 @@ export function MobileShell({ children }: { children: ReactNode }) {
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
         <div className="mx-auto flex max-w-md items-stretch">
-          {ABAS.map((a) => {
+          {(agencia ? ABAS_AGENCIA : ABAS).map((a) => {
             const on = ativa(a.href);
             return (
               <Link

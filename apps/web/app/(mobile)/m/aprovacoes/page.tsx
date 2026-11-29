@@ -6,9 +6,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { cx } from '@/components/ui';
 import { BannerNotificacoes, Cabecalho, Esqueleto, ImagemProtegida, StatusPill, Vazio, fmtDataHora, fmtRelativo, useAtualizarAoVoltar } from '@/components/mobile/ui';
-import { aprovacoes, ROTULO_TIPO, urlArquivo, type AprovacaoResumo, type StatusAprovacao } from '@/lib/aprovacoes';
+import { aprovacoes, ROTULO_STATUS_EQUIPE, ROTULO_TIPO, type AprovacaoResumo, type StatusAprovacao } from '@/lib/aprovacoes';
+import { useAuth } from '@/lib/auth';
 
-type Filtro = 'pendente' | 'ajustes' | 'aprovado' | 'todas';
+type Filtro = 'pendente' | 'ajustes' | 'aprovado' | 'todas' | 'acao' | 'rascunhos';
 const FILTROS: { id: Filtro; label: string }[] = [
   { id: 'pendente', label: 'Para aprovar' },
   { id: 'ajustes', label: 'Em ajuste' },
@@ -20,27 +21,53 @@ const STATUS_DO_FILTRO: Record<Filtro, StatusAprovacao[] | undefined> = {
   ajustes: ['ajustes'],
   aprovado: ['aprovado'],
   todas: undefined,
+  acao: ['ajustes', 'recusado'],
+  rascunhos: undefined,
 };
+/** Equipe (master): primeiro o que voltou do cliente, depois o que está com ele, rascunhos. */
+const FILTROS_EQUIPE: { id: Filtro; label: string }[] = [
+  { id: 'acao', label: 'Ajustes pedidos' },
+  { id: 'pendente', label: 'Com o cliente' },
+  { id: 'rascunhos', label: 'Rascunhos' },
+  { id: 'aprovado', label: 'Aprovadas' },
+  { id: 'todas', label: 'Todas' },
+];
 
 export default function AprovacoesMobile() {
+  const { user } = useAuth();
+  const [equipe, setEquipe] = useState<boolean | null>(null);
   const [filtro, setFiltro] = useState<Filtro>('pendente');
   const [lista, setLista] = useState<AprovacaoResumo[] | null>(null);
   const [erro, setErro] = useState(false);
+  useEffect(() => {
+    aprovacoes.resumo().then((r) => { setEquipe(r.equipe); if (r.equipe) setFiltro(r.ajustes + r.recusado > 0 ? 'acao' : 'pendente'); }).catch(() => setEquipe(false));
+  }, []);
 
   const carregar = useCallback(() => {
+    if (equipe === null) return;
     setErro(false);
-    aprovacoes.listar({ status: STATUS_DO_FILTRO[filtro], visao: 'cliente' }).then(setLista).catch(() => setErro(true));
-  }, [filtro]);
+    aprovacoes
+      .listar({ status: STATUS_DO_FILTRO[filtro], visao: equipe ? undefined : 'cliente' })
+      .then((l) => setLista(filtro === 'rascunhos' ? l.filter((x) => !x.enviadaEm) : equipe && filtro !== 'todas' ? l.filter((x) => x.enviadaEm) : l))
+      .catch(() => setErro(true));
+  }, [filtro, equipe]);
   useEffect(() => { setLista(null); carregar(); }, [carregar]);
   useAtualizarAoVoltar(carregar);
 
   return (
     <div>
-      <Cabecalho titulo="Aprovações" sub="Artes e roteiros da sua equipe de marketing" />
-      <BannerNotificacoes compacto />
+      <Cabecalho
+        titulo="Aprovações"
+        sub={equipe ? `Peças de ${user?.empresa ?? 'este cliente'}` : 'Artes e roteiros da sua equipe de marketing'}
+        acao={equipe ? (
+          <Link href="/m/aprovacoes/nova" className="mt-1 flex h-10 items-center gap-1.5 rounded-full bg-brand px-4 text-sm font-bold text-[#0b0b0b] active:scale-95"><Icon name="plus" size={16} /> Nova</Link>
+        ) : undefined}
+      />
+      {!equipe && <BannerNotificacoes compacto />}
+      {equipe && <Link href="/m/clientes" className="-mt-2 mb-3 inline-flex items-center gap-1 text-xs font-bold text-brand">Trocar de cliente <Icon name="chevronRight" size={13} /></Link>}
 
       <div className="-mx-4 mb-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none]" role="tablist">
-        {FILTROS.map((f) => (
+        {(equipe ? FILTROS_EQUIPE : FILTROS).map((f) => (
           <button
             key={f.id}
             role="tab"
@@ -61,8 +88,8 @@ export default function AprovacoesMobile() {
       ) : lista.length === 0 ? (
         <Vazio
           icone="check2"
-          titulo={filtro === 'pendente' ? 'Nada para aprovar' : 'Nada por aqui'}
-          texto={filtro === 'pendente' ? 'Quando a equipe enviar uma arte ou roteiro, você recebe um aviso e a peça aparece aqui.' : 'As peças deste filtro aparecem aqui.'}
+          titulo={equipe ? (filtro === 'acao' ? 'Nenhum ajuste pedido' : 'Nada por aqui') : filtro === 'pendente' ? 'Nada para aprovar' : 'Nada por aqui'}
+          texto={equipe ? 'Toque em "Nova" para montar uma peça e mandar para o cliente aprovar.' : filtro === 'pendente' ? 'Quando a equipe enviar uma arte ou roteiro, você recebe um aviso e a peça aparece aqui.' : 'As peças deste filtro aparecem aqui.'}
         />
       ) : (
         <ul className="space-y-3">
@@ -78,7 +105,7 @@ export default function AprovacoesMobile() {
                   </span>
                   <span className="line-clamp-2 text-[15px] font-semibold leading-snug">{p.titulo}</span>
                   <span className="mt-1.5 flex flex-wrap items-center gap-2">
-                    <StatusPill status={p.status} />
+                    {p.enviadaEm ? <StatusPill status={p.status} rotulos={equipe ? ROTULO_STATUS_EQUIPE : undefined} /> : <span className="rounded-full bg-surface3 px-2.5 py-1 text-[11px] font-bold text-muted">Rascunho</span>}
                     <span className="text-[11px] text-muted">
                       {p.status === 'pendente' && p.prazoEm ? `até ${fmtDataHora(p.prazoEm)}` : fmtRelativo(p.respondidoEm ?? p.enviadaEm ?? p.createdAt)}
                     </span>

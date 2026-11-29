@@ -47,8 +47,8 @@ class ComentarDto {
   @IsString() @MaxLength(2000) texto!: string;
 }
 
-/** Quem monta e envia peças (equipe/agência) também enxerga os rascunhos. */
-const equipe = (u: AuthUser) => hasPermission(u, 'automations.write');
+/** Permissão de quem pode ser equipe numa subconta SEM agência (cliente direto). */
+const permissaoEquipe = (u: AuthUser) => hasPermission(u, 'automations.write');
 
 function statusDaQuery(q?: string): StatusAprovacao[] | undefined {
   if (!q) return undefined;
@@ -62,28 +62,42 @@ function statusDaQuery(q?: string): StatusAprovacao[] | undefined {
 export class AprovacoesController {
   constructor(private readonly svc: AprovacoesService) {}
 
+  /** Equipe = agência dona da subconta (o admin do CLIENTE não monta peça nem vê rascunho). */
+  private equipe(t: string, u: AuthUser) {
+    return this.svc.ehEquipe(t, u.identityId, permissaoEquipe(u));
+  }
+  private exigirEquipe(t: string, u: AuthUser) {
+    return this.svc.exigirEquipe(t, u.identityId, permissaoEquipe(u));
+  }
+
   @Get()
-  listar(@TenantId() t: string, @CurrentUser() u: AuthUser, @Query('status') status?: string, @Query('tipo') tipo?: string, @Query('busca') busca?: string, @Query('visao') visao?: string) {
+  async listar(@TenantId() t: string, @CurrentUser() u: AuthUser, @Query('status') status?: string, @Query('tipo') tipo?: string, @Query('busca') busca?: string, @Query('visao') visao?: string) {
     if (tipo && !(TIPOS_APROVACAO as readonly string[]).includes(tipo)) throw new BadRequestException('tipo inválido');
-    // `visao=cliente` (app mobile): só o que já foi enviado, mesmo para quem também é da equipe.
-    return this.svc.listar(t, { status: statusDaQuery(status), tipo: tipo as TipoAprovacao | undefined, incluirRascunhos: visao !== 'cliente' && equipe(u), busca: busca?.slice(0, 100) });
+    // `visao=cliente` (app mobile do cliente): só o que já foi enviado, mesmo para quem também é da equipe.
+    return this.svc.listar(t, { status: statusDaQuery(status), tipo: tipo as TipoAprovacao | undefined, incluirRascunhos: visao !== 'cliente' && (await this.equipe(t, u)), busca: busca?.slice(0, 100) });
   }
 
   @Get('resumo')
   async resumo(@TenantId() t: string, @CurrentUser() u: AuthUser, @Query('visao') visao?: string) {
-    const eq = visao !== 'cliente' && equipe(u);
-    return { ...(await this.svc.resumo(t, eq)), equipe: equipe(u) };
+    const equipe = await this.equipe(t, u);
+    return { ...(await this.svc.resumo(t, visao !== 'cliente' && equipe)), equipe };
+  }
+
+  /** Master no celular: subcontas que ele vê, com o que está parado em aprovação (só membro de agência). */
+  @Get('clientes')
+  clientes(@CurrentUser() u: AuthUser) {
+    return this.svc.porCliente(u.identityId);
   }
 
   @Get(':id')
-  detalhe(@TenantId() t: string, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.svc.detalhe(t, id, equipe(u));
+  async detalhe(@TenantId() t: string, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.svc.detalhe(t, id, await this.equipe(t, u));
   }
 
   /** Binário da arte/PDF. Cache privado curto: é dado do cliente. */
   @Get(':id/arquivos/:arquivoId')
   async arquivo(@TenantId() t: string, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('arquivoId', ParseUUIDPipe) arquivoId: string, @Res() res: Response) {
-    const a = await this.svc.arquivo(t, id, arquivoId, equipe(u));
+    const a = await this.svc.arquivo(t, id, arquivoId, await this.equipe(t, u));
     res.setHeader('content-type', a.mime);
     res.setHeader('content-length', String(a.dados.length));
     res.setHeader('cache-control', 'private, max-age=3600');
@@ -93,33 +107,39 @@ export class AprovacoesController {
   }
 
   @Post()
-  criar(@TenantId() t: string, @CurrentUser() u: AuthUser, @Body() b: CriarDto) {
+  async criar(@TenantId() t: string, @CurrentUser() u: AuthUser, @Body() b: CriarDto) {
+    await this.exigirEquipe(t, u);
     return this.svc.criar(t, u.identityId, b);
   }
 
   @Patch(':id')
-  atualizar(@TenantId() t: string, @Param('id', ParseUUIDPipe) id: string, @Body() b: AtualizarDto) {
-    return this.svc.atualizar(t, id, b);
+  async atualizar(@TenantId() t: string, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() b: AtualizarDto) {
+    await this.exigirEquipe(t, u);
+    return this.svc.atualizar(t, id, b, u.identityId);
   }
 
   @Delete(':id')
-  remover(@TenantId() t: string, @Param('id', ParseUUIDPipe) id: string) {
+  async remover(@TenantId() t: string, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    await this.exigirEquipe(t, u);
     return this.svc.remover(t, id);
   }
 
   @Post(':id/arquivos')
-  adicionarArquivo(@TenantId() t: string, @Param('id', ParseUUIDPipe) id: string, @Body() b: ArquivoDto) {
-    return this.svc.adicionarArquivo(t, id, b);
+  async adicionarArquivo(@TenantId() t: string, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() b: ArquivoDto) {
+    await this.exigirEquipe(t, u);
+    return this.svc.adicionarArquivo(t, id, b, u.identityId);
   }
 
   @Delete(':id/arquivos/:arquivoId')
-  removerArquivo(@TenantId() t: string, @Param('id', ParseUUIDPipe) id: string, @Param('arquivoId', ParseUUIDPipe) arquivoId: string) {
-    return this.svc.removerArquivo(t, id, arquivoId);
+  async removerArquivo(@TenantId() t: string, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('arquivoId', ParseUUIDPipe) arquivoId: string) {
+    await this.exigirEquipe(t, u);
+    return this.svc.removerArquivo(t, id, arquivoId, u.identityId);
   }
 
   @Post(':id/enviar')
   @HttpCode(200)
-  enviar(@TenantId() t: string, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() b: EnviarDto) {
+  async enviar(@TenantId() t: string, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() b: EnviarDto) {
+    await this.exigirEquipe(t, u);
     return this.svc.enviar(t, u.identityId, id, b.mensagem);
   }
 
@@ -131,7 +151,7 @@ export class AprovacoesController {
 
   @Post(':id/comentarios')
   @HttpCode(200)
-  comentar(@TenantId() t: string, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() b: ComentarDto) {
-    return this.svc.comentar(t, u.identityId, id, b.texto, equipe(u));
+  async comentar(@TenantId() t: string, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() b: ComentarDto) {
+    return this.svc.comentar(t, u.identityId, id, b.texto, await this.equipe(t, u));
   }
 }

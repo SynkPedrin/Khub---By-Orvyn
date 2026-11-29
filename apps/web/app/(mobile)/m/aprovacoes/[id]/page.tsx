@@ -7,6 +7,7 @@ import { cx } from '@/components/ui';
 import { Aviso, BotaoGrande, Cabecalho, Esqueleto, Folha, ImagemProtegida, StatusPill, Vazio, fmtDataHora, fmtRelativo, useVibrar } from '@/components/mobile/ui';
 import { aprovacoes, ROTULO_TIPO, urlArquivo, type AprovacaoDetalhe, type Resposta } from '@/lib/aprovacoes';
 import { ApiError } from '@/lib/api-error';
+import { DetalheEquipeMobile } from '@/components/aprovacoes/DetalheEquipeMobile';
 
 const ROTULO_ACAO: Record<string, string> = { aprovado: 'aprovou', ajustes: 'pediu ajustes', recusado: 'recusou', reenviado: 'enviou uma nova versão' };
 
@@ -31,10 +32,13 @@ export default function DetalheAprovacaoMobile() {
   const [erro, setErro] = useState('');
   const [feito, setFeito] = useState<Resposta | null>(null);
 
+  // Equipe da agência (master) vê a peça com prévia, editar e enviar; o cliente responde.
+  const [equipe, setEquipe] = useState<boolean | null>(null);
   const carregar = useCallback(() => {
     aprovacoes.detalhe(id).then(setA).catch(() => setNaoAchou(true));
   }, [id]);
   useEffect(() => { carregar(); }, [carregar]);
+  useEffect(() => { aprovacoes.resumo().then((r) => setEquipe(r.equipe)).catch(() => setEquipe(false)); }, []);
 
   const responder = async (acao: Resposta, msg?: string) => {
     setOcupado(true); setErro('');
@@ -75,7 +79,7 @@ export default function DetalheAprovacaoMobile() {
       </div>
     );
   }
-  if (!a) {
+  if (!a || equipe === null) {
     return (
       <div>
         <Cabecalho titulo="Aprovação" voltar="/m/aprovacoes" />
@@ -83,6 +87,8 @@ export default function DetalheAprovacaoMobile() {
       </div>
     );
   }
+
+  if (equipe) return <DetalheEquipeMobile a={a} recarregar={carregar} />;
 
   const imagens = a.arquivos.filter((x) => x.mime.startsWith('image/'));
   const pdfs = a.arquivos.filter((x) => x.mime === 'application/pdf');
