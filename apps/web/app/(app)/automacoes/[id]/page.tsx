@@ -101,7 +101,8 @@ function ramosDoNo(tipo: string, cfg: Record<string, any>, m?: MetaNo): Ramo[] |
   const motor = ramosMotor(tipo, cfg); // "Esperar até": duas saídas só no modo evento
   if (motor !== undefined) return motor ?? undefined;
   if (m?.ramosFixos) return m.ramosFixos.map((r) => ({ id: r.id, rotulo: r.rotulo, juncao: 'AND' as const, regras: [] }));
-  if (tipo === 'controle.condicao') return (cfg.ramos ?? []) as Ramo[];
+  // If/Else: os ramos do usuário + a saída "Senão" (quando nenhum ramo bate), sempre por último.
+  if (tipo === 'controle.condicao') return [...((cfg.ramos ?? []) as Ramo[]), { id: 'senao', rotulo: 'Senão', juncao: 'NONE', regras: [] }];
   // split: o canvas só precisa de id+rótulo por saída (o peso mora na config)
   if (tipo === 'controle.split') return (cfg.ramos ?? []).map((r: { id: string; rotulo?: string }) => ({ id: r.id, rotulo: r.rotulo ?? 'Variante', juncao: 'AND' as const, regras: [] }));
   return undefined;

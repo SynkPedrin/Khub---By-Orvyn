@@ -457,7 +457,12 @@ const configs: Record<TipoNo, z.ZodTypeAny> = {
     if (new Set(c.usuarios).size !== c.usuarios.length) ctx.addIssue({ code: 'custom', path: ['usuarios'], message: 'usuário repetido no rodízio' });
   }),
   /** Liga um agente de IA na conversa do contato (vazio = o agente padrão do canal). */
-  'acao.ativar_ia': z.object({ agentId: z.string().uuid().optional() }),
+  /** Liga (agente escolhido ou o padrão) ou DESLIGA a IA na conversa; desligar devolve para a equipe. */
+  'acao.ativar_ia': z.object({
+    acao: z.enum(['ativar', 'desativar']).default('ativar'),
+    agentId: z.string().uuid().optional(),
+    motivo: z.string().max(300).optional(),
+  }),
   /** Tira a conversa da IA e entrega para a equipe (distribui para quem tem menos conversas). */
   'acao.passar_humano': z.object({ motivo: z.string().max(300).optional() }),
   /** Liga/desliga o "não perturbe" (`contacts.opted_out_at`): bloqueia SMS/WhatsApp e e-mail ao contato. */
@@ -480,6 +485,9 @@ const configs: Record<TipoNo, z.ZodTypeAny> = {
     if (!muda) ctx.addIssue({ code: 'custom', path: ['status'], message: 'escolha ao menos uma mudança no negócio' });
   }),
 };
+
+/** Saída automática do If/Else quando nenhum ramo bate (não é configurada pelo usuário). */
+export const RAMO_SENAO = { id: 'senao', rotulo: 'Senão' } as const;
 
 /** Saídas do "Esperar até" no modo evento. */
 export const RAMOS_ESPERAR_EVENTO = [
@@ -609,7 +617,7 @@ export const CATALOGO: MetaNo[] = [
     descricao: 'Espera o contato responder no WhatsApp. Um caminho se responder, outro se o prazo estourar.',
     ramosFixos: [...RAMOS_ESPERAR_RESPOSTA], busca: ['reply', 'resposta', 'timeout', 'aguardar'],
   },
-  { tipo: 'controle.condicao', categoria: 'controle', grupo: 'Fluxo', nome: 'Condição (If/Else)', descricao: 'Ramifica por regras com AND / OR / NONE.', ramificado: true, busca: ['if', 'else', 'condição', 'filtro', 'ramo'] },
+  { tipo: 'controle.condicao', categoria: 'controle', grupo: 'Fluxo', nome: 'Condição (If/Else)', descricao: 'Ramifica por regras com AND / OR / NONE. Se nenhum ramo bater, segue pela saída Senão.', ramificado: true, busca: ['if', 'else', 'condição', 'filtro', 'ramo'] },
   { tipo: 'controle.split', categoria: 'controle', grupo: 'Fluxo', nome: 'Dividir (A/B)', descricao: 'Distribui os contatos entre caminhos por peso. Determinístico: o mesmo contato cai sempre no mesmo caminho.', ramificado: true, busca: ['split', 'ab', 'a/b', 'teste', 'dividir', 'variante', 'distribuir', 'experimento'] },
   { tipo: 'controle.drip', categoria: 'controle', grupo: 'Fluxo', nome: 'Liberar em lotes (drip)', descricao: 'Segura os contatos e libera N por janela de tempo — não queima o canal num disparo grande.', busca: ['drip', 'lote', 'batch', 'throttle', 'ritmo', 'gotejar', 'limite', 'fila'] },
   { tipo: 'controle.ir_para', categoria: 'controle', grupo: 'Fluxo', nome: 'Ir para', descricao: 'Pula para outro nó do fluxo. Tem limite de passos contra loop infinito.', busca: ['goto', 'pular', 'saltar'] },
@@ -626,7 +634,7 @@ export const CATALOGO: MetaNo[] = [
   { tipo: 'acao.remover_tag', categoria: 'acao', grupo: 'Contato', nome: 'Remover tag', descricao: 'Tira a tag do contato.', busca: ['etiqueta', 'desmarcar'] },
   { tipo: 'acao.atualizar_contato', categoria: 'acao', grupo: 'Contato', nome: 'Atualizar contato', descricao: 'Grava um valor num campo do contato.', busca: ['campo', 'editar', 'campo customizado'] },
   { tipo: 'acao.atribuir_usuario', categoria: 'acao', grupo: 'Contato', nome: 'Atribuir responsável', descricao: 'Define o dono do contato: um usuário fixo ou rodízio entre membros da equipe. Opcional: só se ainda não tiver dono.', busca: ['dono', 'owner', 'responsável', 'round robin', 'rodízio', 'distribuir', 'atribuir', 'vendedor'] },
-  { tipo: 'acao.ativar_ia', categoria: 'acao', grupo: 'Contato', nome: 'Ativar IA na conversa', descricao: 'Liga um agente de IA na conversa do contato (vazio = o agente padrão do canal). A partir daí a IA responde as mensagens dele.', busca: ['ia', 'agente', 'ativar', 'ligar', 'robô', 'robo', 'assistente', 'inteligência'] },
+  { tipo: 'acao.ativar_ia', categoria: 'acao', grupo: 'Contato', nome: 'Ativar ou desativar IA', descricao: 'Liga um agente de IA na conversa do contato (vazio = o agente padrão do canal) ou desliga a IA e devolve a conversa para a equipe.', busca: ['ia', 'agente', 'ativar', 'ligar', 'desativar', 'desligar', 'pausar ia', 'robô', 'robo', 'assistente', 'inteligência'] },
   { tipo: 'acao.passar_humano', categoria: 'acao', grupo: 'Contato', nome: 'Passar para humano', descricao: 'Tira a conversa da IA e entrega para a equipe, distribuindo para quem tem menos conversas abertas.', busca: ['humano', 'pessoa', 'equipe', 'transferir', 'desligar ia', 'atendente'] },
   { tipo: 'acao.nao_perturbe', categoria: 'acao', grupo: 'Contato', nome: 'Não perturbe', descricao: 'Liga ou desliga o "não perturbe": com ele ligado, nenhum SMS, WhatsApp ou e-mail sai para o contato.', busca: ['dnd', 'opt-out', 'descadastrar', 'bloquear', 'silenciar', 'lgpd'] },
   { tipo: 'acao.remover_de_fluxo', categoria: 'acao', grupo: 'Ferramentas internas', nome: 'Remover de fluxo', descricao: 'Tira o contato deste fluxo ou de outros: cancela as execuções ativas dele.', busca: ['remove', 'sair', 'cancelar', 'parar', 'workflow', 'tirar'] },

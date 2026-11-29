@@ -12,9 +12,10 @@ import { soDigitos } from '../crm/telefone';
 import { CustomFieldsService } from '../crm/custom-fields.service';
 import { AtendimentoService } from '../crm/messaging/atendimento.service';
 import { AvaliacoesService } from '../avaliacoes/avaliacoes.service';
-import { validarConfig, type Grafo, type No, type Ramo, type Regra, type TipoNo } from './catalogo';
+import { RAMO_SENAO, validarConfig, type Grafo, type No, type Ramo, type Regra, type TipoNo } from './catalogo';
 import { NosMotor } from './nos-motor';
 import { agoraNoFuso, fusoOuPadrao, lerData } from './tempo';
+import { menuInterativo, normalizarTexto, respostaDoMenu } from './menu-interativo';
 
 /** Contexto que viaja com a execução (é o `estado` persistido do run). */
 export interface Contexto {
@@ -55,6 +56,8 @@ export interface Contexto {
   /** Compromisso do gatilho de agenda (migration 054): `{{agendamento.data}}`, `.hora`, `.titulo`, `.local`. */
   agendamento?: import('./agendamento-contexto').ContextoAgendamento;
   mensagem?: { id: string; texto: string; de: string; canal?: string };
+  /** Opções do último menu (botões do GHL) enviado: a condição entende "1", "2"… */
+  menuOpcoes?: string[];
   gatilho?: Record<string, unknown>;
   /** Saídas de nós já executados, para o webhook/mensagem referenciarem. */
   passos?: Record<string, unknown>;
@@ -226,7 +229,11 @@ export class ExecutorService {
 
     switch (no.tipo as TipoNo) {
       case 'acao.enviar_sms':
-        return this.enviarParaNumeroDeTeste(tenantId, no, ctx, this.interpolar(String(cfg.texto ?? ''), ctx), 'contato');
+      {
+        const t = this.textoParaEnvio(this.interpolar(String(cfg.texto ?? ''), ctx));
+        const r = await this.enviarParaNumeroDeTeste(tenantId, no, ctx, t.texto, 'contato');
+        return t.opcoes ? { ...r, contexto: { ...(r.contexto ?? {}), menuOpcoes: t.opcoes } } : r;
+      }
       case 'acao.notificar_equipe':
         return this.enviarParaNumeroDeTeste(tenantId, no, ctx, this.interpolar(String(cfg.texto ?? ''), ctx), 'equipe');
       case 'acao.enviar_email': {
@@ -267,7 +274,7 @@ export class ExecutorService {
       case 'acao.atribuir_usuario':
         return simulado('Atribuiria um responsável ao contato');
       case 'acao.ativar_ia':
-        return simulado(`Ativaria a IA na conversa do contato (${cfg.agentId ? 'agente escolhido' : 'agente padrão'})`);
+        return simulado(cfg.acao === 'desativar' ? 'Desligaria a IA e devolveria a conversa para a equipe' : `Ativaria a IA na conversa do contato (${cfg.agentId ? 'agente escolhido' : 'agente padrão'})`);
       case 'acao.passar_humano':
         return simulado('Transferiria a conversa para a equipe');
       case 'acao.nao_perturbe':
@@ -319,6 +326,12 @@ export class ExecutorService {
       saida: { teste: true, status: r.status, texto: corpo, para: mascararNumero(numero), descricao: `Mensagem que iria para ${paraQuem}, entregue no número de teste` },
       contexto: { passos: { ...(ctx.passos ?? {}), [no.id]: { status: r.status } } },
     };
+  }
+
+  /** Texto final do envio: menu do GHL convertido (com as opções) ou o texto como está. */
+  private textoParaEnvio(texto: string): { texto: string; opcoes?: string[] } {
+    const menu = menuInterativo(texto);
+    return menu ? { texto: menu.texto, opcoes: menu.opcoes } : { texto };
   }
 
   // ---------------------------------------------------------------- controle
@@ -393,7 +406,8 @@ export class ExecutorService {
     for (const ramo of ramos) {
       if (this.ramoBate(ramo, ctx)) return { ramo: ramo.id, saida: { ramo: ramo.rotulo ?? ramo.id } };
     }
-    return { ramo: undefined, saida: { ramo: 'nenhum' } };
+    // Nenhum ramo bateu: sai pelo "Senão" (sem conexão nele, o fluxo termina aqui).
+    return { ramo: RAMO_SENAO.id, saida: { ramo: RAMO_SENAO.rotulo } };
   }
 
   /**
@@ -468,8 +482,13 @@ export class ExecutorService {
   }
 
   private regraBate(regra: Regra, ctx: Contexto): boolean {
-    const bruto = this.valorDoCampo(regra.campo, ctx);
-    const alvo = (regra.valor ?? '').toLowerCase();
+    let bruto = this.valorDoCampo(regra.campo, ctx);
+    // Resposta a um menu ("1", "opção 2"): vale também como o nome da opção escolhida.
+    if (regra.campo === 'mensagem.texto' && typeof bruto === 'string' && ctx.menuOpcoes?.length) {
+      const escolhida = respostaDoMenu(bruto, ctx.menuOpcoes);
+      if (escolhida) bruto = `${bruto} ${escolhida}`;
+    }
+    const alvo = normalizarTexto(regra.valor ?? '');
     const existe = bruto !== undefined && bruto !== null && String(bruto) !== '';
 
     switch (regra.operador) {
@@ -483,15 +502,15 @@ export class ExecutorService {
     // Listas (tags, multiselect): "contém" = tem o ITEM, não um pedaço de texto
     // ("vip" não casa com a tag "vipgold"). Igual/diferente já eram por item.
     if (Array.isArray(bruto) && (regra.operador === 'contem' || regra.operador === 'nao_contem')) {
-      const tem = bruto.some((v) => String(v).trim().toLowerCase() === alvo.trim());
+      const tem = bruto.some((v) => normalizarTexto(String(v)) === alvo);
       return regra.operador === 'contem' ? tem : !tem;
     }
 
     // texto e listas comparam sem diferenciar maiúscula/acento de digitação
-    const txt = Array.isArray(bruto) ? bruto.join(' ').toLowerCase() : String(bruto ?? '').toLowerCase();
+    const txt = normalizarTexto(Array.isArray(bruto) ? bruto.join(' ') : String(bruto ?? ''));
     switch (regra.operador) {
-      case 'igual': return Array.isArray(bruto) ? bruto.some((v) => String(v).toLowerCase() === alvo) : txt === alvo;
-      case 'diferente': return Array.isArray(bruto) ? !bruto.some((v) => String(v).toLowerCase() === alvo) : txt !== alvo;
+      case 'igual': return Array.isArray(bruto) ? bruto.some((v) => normalizarTexto(String(v)) === alvo) : txt === alvo;
+      case 'diferente': return Array.isArray(bruto) ? !bruto.some((v) => normalizarTexto(String(v)) === alvo) : txt !== alvo;
       case 'contem': return txt.includes(alvo);
       case 'nao_contem': return !txt.includes(alvo);
       default: return false;
@@ -543,7 +562,9 @@ export class ExecutorService {
     const contato = ctx.contato;
     if (!contato) throw new Error('nó de SMS sem contato no contexto');
 
-    const corpo = this.interpolar(texto, ctx);
+    // Botões/lista do GHL (#bt|, #list|) viram menu numerado: o WhatsApp por QR
+    // não tem botão, e o lead recebia o payload cru.
+    const { texto: corpo, opcoes } = this.textoParaEnvio(this.interpolar(texto, ctx));
     const conversationId = await this.acharOuCriarConversa(tenantId, contato.id, contato.nome);
     // Marca a mensagem como vinda DESTA automação (migration 036) — sem isto
     // o Inbox mostrava um envio de workflow idêntico a um atendente digitando.
@@ -558,7 +579,7 @@ export class ExecutorService {
     // registrado como pendente — não é erro do workflow, é credencial faltando.
     return {
       saida: { messageId: r.id, status: r.status, missing: r.missing, texto: corpo },
-      contexto: { passos: { ...(ctx.passos ?? {}), [no.id]: { status: r.status } } },
+      contexto: { passos: { ...(ctx.passos ?? {}), [no.id]: { status: r.status } }, ...(opcoes ? { menuOpcoes: opcoes } : {}) },
     };
   }
 
@@ -616,7 +637,16 @@ export class ExecutorService {
     if (!this.atendimento) throw new UnrecoverableError('atendimento indisponível neste serviço');
     if (!ctx.contato) throw new Error('nó "Ativar IA" sem contato no contexto');
     const conversationId = await this.conversaDoContato(tenantId, ctx.contato.id);
-    const agentId = (no.config as { agentId?: string }).agentId;
+    const { agentId, acao, motivo } = no.config as { agentId?: string; acao?: 'ativar' | 'desativar'; motivo?: string };
+    if (acao === 'desativar') {
+      // Desligar a IA = a conversa volta para a equipe (a IA para de responder na hora).
+      try {
+        const estado = await this.atendimento.transferirParaHumano(tenantId, conversationId, motivo?.trim() || 'automação desligou a IA', { tipo: 'sistema' });
+        return { saida: { acao: 'desativar', atendimento: estado.atendimento, assigneeId: estado.assigneeId, conversationId } };
+      } catch (e) {
+        throw new UnrecoverableError(`desligar IA: ${(e as Error).message}`);
+      }
+    }
     try {
       const estado = await this.atendimento.ativarIaSistema(tenantId, conversationId, agentId);
       return { saida: { atendimento: estado.atendimento, agentId: estado.agentId, conversationId } };

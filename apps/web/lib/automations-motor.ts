@@ -72,7 +72,7 @@ export function configPadraoMotor(tipo: string): Record<string, unknown> | undef
     case 'controle.meta': return { evento: 'agendamento_criado', seNaoAtingida: 'seguir' };
     case 'acao.remover_de_fluxo': return { alvo: 'este', workflowIds: [] };
     case 'acao.atribuir_usuario': return { modo: 'rodizio', usuarios: [], soSemDono: true, negocio: false };
-    case 'acao.ativar_ia': return {};
+    case 'acao.ativar_ia': return { acao: 'ativar' };
     case 'acao.passar_humano': return {};
     case 'acao.nao_perturbe': return { ativar: true };
     case 'acao.atualizar_negocio': return { status: 'ganho', dono: 'manter', campos: [] };
@@ -94,7 +94,7 @@ export function resumirMotor(tipo: string, cfg: Record<string, any>): string | u
     case 'controle.meta': return `meta: ${rotuloEvento(cfg.evento).toLowerCase()}`;
     case 'acao.remover_de_fluxo': return cfg.alvo === 'outros' ? `de ${(cfg.workflowIds ?? []).length} fluxo(s)` : cfg.alvo === 'todos' ? 'de todos os outros fluxos' : 'deste fluxo';
     case 'acao.atribuir_usuario': return cfg.modo === 'rodizio' ? `rodízio entre ${(cfg.usuarios ?? []).length}` : cfg.usuarioId ? 'responsável fixo' : 'escolha o responsável';
-    case 'acao.ativar_ia': return cfg.agentId ? 'agente escolhido' : 'agente padrão do canal';
+    case 'acao.ativar_ia': return cfg.acao === 'desativar' ? 'desliga a IA (volta para a equipe)' : cfg.agentId ? 'liga: agente escolhido' : 'liga: agente padrão do canal';
     case 'acao.passar_humano': return cfg.motivo ? String(cfg.motivo).slice(0, 60) : 'entrega para a equipe';
     case 'acao.nao_perturbe': return cfg.ativar === false ? 'desliga o não perturbe' : 'liga o não perturbe';
     case 'acao.atualizar_negocio': {

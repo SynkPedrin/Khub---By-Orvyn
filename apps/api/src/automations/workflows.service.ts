@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { ConfigService } from '../config/config.service';
 import { RunsService } from './runs.service';
-import { CATALOGO, ehGatilho, grafoSchema, noRamificado, ramosFixosDoNo, validarConfig, type Grafo, type No, type TipoNo } from './catalogo';
+import { CATALOGO, ehGatilho, grafoSchema, noRamificado, RAMO_SENAO, ramosFixosDoNo, validarConfig, type Grafo, type No, type TipoNo } from './catalogo';
 import type { Contexto } from './executor.service';
 import { sincronizarAgendas } from './agendador.service';
 import { contatoDoRegistro } from './contexto';
@@ -306,6 +306,8 @@ export class WorkflowsService {
         const nomeNo = no.rotulo ?? NOME_RAMIFICADO[no.tipo];
         const ramos = ramosDoNo(no);
         const idsRamos = new Set(ramos.map((r) => r.id));
+        // Senão do If/Else: saída automática, opcional (sem conexão = o fluxo termina ali).
+        if (no.tipo === 'controle.condicao') idsRamos.add(RAMO_SENAO.id);
         for (const ramo of ramos) {
           if (!grafo.arestas.some((a) => a.de === no.id && a.ramo === ramo.id)) {
             problemas.push({ noId: no.id, problema: `${nomeNo}: o ramo "${ramo.rotulo ?? ramo.id}" não leva a lugar nenhum. Ligue-o a um nó ou a "Encerrar"` });

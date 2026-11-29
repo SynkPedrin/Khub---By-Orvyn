@@ -86,7 +86,7 @@ describe('ExecutorService — controle', () => {
     expect((await svc.executar(TENANT, no('controle.condicao', config), CTX, GRAFO)).ramo).toBe('r1');
 
     const semUma = { ramos: [{ ...config.ramos[0], regras: [...config.ramos[0].regras, { campo: 'contato.email', operador: 'contem', valor: 'gmail' }] }] };
-    expect((await svc.executar(TENANT, no('controle.condicao', semUma), CTX, GRAFO)).ramo).toBeUndefined();
+    expect((await svc.executar(TENANT, no('controle.condicao', semUma), CTX, GRAFO)).ramo).toBe('senao'); // nenhum ramo: sai pelo Senão
   });
 
   it('condição OR: basta uma regra bater', async () => {
@@ -457,6 +457,68 @@ describe('nó Ativar IA na conversa', () => {
     expect(r1.saida).toMatchObject({ simulado: true });
     expect(r2.saida).toMatchObject({ simulado: true });
     expect(at.ativarIaSistema).not.toHaveBeenCalled();
+    expect(at.transferirParaHumano).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('menu do GHL, Senão e IA liga/desliga (fluxo "contato criado" da Dra., 29/11)', () => {
+  const BOTOES = '#bt|Olá, bem-vindo(a) ao Instituto 🤎|Como chegou até a gente?|Escolha uma das opções a baixo👇|Instagram*id1/Google ou Site*id2/Já sou cliente*id3';
+  const PERGUNTA = {
+    ramos: [
+      { id: 'r1', rotulo: 'Ramo 1', juncao: 'OR', regras: [{ campo: 'mensagem.texto', operador: 'contem', valor: 'Instagram' }] },
+      { id: 'r2', rotulo: 'Ramo 2', juncao: 'AND', regras: [{ campo: 'mensagem.texto', operador: 'contem', valor: 'Google ou Site' }] },
+      { id: 'r3', rotulo: 'Ramo 3', juncao: 'AND', regras: [{ campo: 'mensagem.texto', operador: 'contem', valor: 'Já sou cliente' }] },
+    ],
+  };
+  const resposta = (texto: string, menuOpcoes?: string[]): Contexto => ({ ...CTX, mensagem: { id: 'r', texto, de: 'contato' }, ...(menuOpcoes ? { menuOpcoes } : {}) });
+
+  it('envio converte os botões do GHL num menu numerado e guarda as opções no contexto', async () => {
+    const { svc, chamadas } = ambiente();
+    const r = await svc.executar(TENANT, no('acao.enviar_sms', { texto: BOTOES }), { ...CTX, executionKey: 'run:0:n' }, GRAFO);
+    const enviado = (chamadas.send[0] as { texto: string }).texto;
+    expect(enviado).not.toContain('#bt|');
+    expect(enviado).not.toContain('*id1');
+    expect(enviado).toContain('Como chegou até a gente?');
+    expect(enviado).toContain('1️⃣ Instagram');
+    expect(enviado).toContain('3️⃣ Já sou cliente');
+    expect(r.contexto).toMatchObject({ menuOpcoes: ['Instagram', 'Google ou Site', 'Já sou cliente'] });
+  });
+
+  it('If/Else entende o número da opção, o nome sem acento e a maiúscula', async () => {
+    const { svc } = ambiente();
+    const menu = ['Instagram', 'Google ou Site', 'Já sou cliente'];
+    expect((await svc.executar(TENANT, no('controle.condicao', PERGUNTA), resposta('1', menu), GRAFO)).ramo).toBe('r1');
+    expect((await svc.executar(TENANT, no('controle.condicao', PERGUNTA), resposta('opção 2', menu), GRAFO)).ramo).toBe('r2');
+    expect((await svc.executar(TENANT, no('controle.condicao', PERGUNTA), resposta('3️⃣', menu), GRAFO)).ramo).toBe('r3');
+    expect((await svc.executar(TENANT, no('controle.condicao', PERGUNTA), resposta('ja sou cliente'), GRAFO)).ramo).toBe('r3');
+    expect((await svc.executar(TENANT, no('controle.condicao', PERGUNTA), resposta('vi no INSTAGRAM'), GRAFO)).ramo).toBe('r1');
+  });
+
+  it('resposta fora das opções sai pelo Senão (antes o fluxo morria calado)', async () => {
+    const { svc } = ambiente();
+    const r = await svc.executar(TENANT, no('controle.condicao', PERGUNTA), resposta('quanto custa?', ['Instagram', 'Google ou Site', 'Já sou cliente']), GRAFO);
+    expect(r.ramo).toBe('senao');
+    expect(r.saida).toEqual({ ramo: 'Senão' });
+  });
+
+  it('nó de IA com "desativar": desliga a IA e devolve a conversa para a equipe', async () => {
+    const at = {
+      ativarIaSistema: jest.fn(),
+      transferirParaHumano: jest.fn(async () => ({ id: 'conv1', atendimento: 'humano', agentId: null, assigneeId: 'u1', handoffMotivo: 'x' })),
+    };
+    const { svc } = montarAtendimento(at);
+    const r = await svc.executar(TENANT, no('acao.ativar_ia', { acao: 'desativar', motivo: 'lead pediu humano' }), CTX, GRAFO);
+    expect(at.ativarIaSistema).not.toHaveBeenCalled();
+    expect(at.transferirParaHumano).toHaveBeenCalledWith(TENANT, 'conv1', 'lead pediu humano', { tipo: 'sistema' });
+    expect(r.saida).toMatchObject({ acao: 'desativar', atendimento: 'humano' });
+  });
+
+  it('nó de IA sem "acao" (fluxos antigos) continua ATIVANDO', async () => {
+    const at = { ativarIaSistema: jest.fn(async () => ({ id: 'conv1', atendimento: 'ia', agentId: 'ag1', assigneeId: null, handoffMotivo: null })), transferirParaHumano: jest.fn() };
+    const { svc } = montarAtendimento(at);
+    await svc.executar(TENANT, no('acao.ativar_ia', {}), CTX, GRAFO);
+    expect(at.ativarIaSistema).toHaveBeenCalled();
     expect(at.transferirParaHumano).not.toHaveBeenCalled();
   });
 });

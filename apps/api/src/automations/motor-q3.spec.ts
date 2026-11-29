@@ -216,7 +216,7 @@ describe('controle.condicao · operandos novos', () => {
   it('tags: "contém" é por item (vip não casa só por estar dentro de vipgold)', async () => {
     const { svc } = ambiente({ contact: { findUnique: jest.fn(async () => ({ ...vivo, tags: ['vipgold'] })) } });
     const ctx: Contexto = { contato: contato() };
-    expect((await svc.executar(T, regra('contato.tags', 'contem', 'vip'), ctx, GRAFO)).ramo).toBeUndefined();
+    expect((await svc.executar(T, regra('contato.tags', 'contem', 'vip'), ctx, GRAFO)).ramo).toBe('senao');
     expect((await svc.executar(T, regra('contato.tags', 'nao_contem', 'vip'), ctx, GRAFO)).ramo).toBe('sim');
   });
 
@@ -224,7 +224,7 @@ describe('controle.condicao · operandos novos', () => {
     const { svc } = ambiente();
     const hoje = agoraNoFuso('agora.diaSemana', 'America/Sao_Paulo');
     expect((await svc.executar(T, regra('agora.diaSemana', 'igual', String(hoje)), { fuso: 'America/Sao_Paulo' }, GRAFO)).ramo).toBe('sim');
-    expect((await svc.executar(T, regra('agora.hora', 'maior', '24'), { fuso: 'America/Sao_Paulo' }, GRAFO)).ramo).toBeUndefined();
+    expect((await svc.executar(T, regra('agora.hora', 'maior', '24'), { fuso: 'America/Sao_Paulo' }, GRAFO)).ramo).toBe('senao');
   });
 });
 

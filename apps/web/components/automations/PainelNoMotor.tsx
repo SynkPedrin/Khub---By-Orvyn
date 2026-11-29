@@ -378,8 +378,29 @@ export function PainelNoMotor({ no, set, outrosFluxos }: {
       const escolhido = agentes.itens.find((a) => a.id === cfg.agentId);
       const padrao = agentes.itens.find((a) => a.padrao && a.status === 'ativo');
       const rotuloStatus = (st: string) => (st === 'ativo' ? '' : st === 'pausado' ? ' (pausado)' : st === 'rascunho' ? ' (rascunho, não publicado)' : ` (${st})`);
+      const desligar = cfg.acao === 'desativar';
+      const acaoIa = (
+        <Field label="O que fazer com a IA">
+          <select className="input" value={desligar ? 'desativar' : 'ativar'} onChange={(e) => set({ acao: e.target.value })}>
+            <option value="ativar">Ativar a IA na conversa</option>
+            <option value="desativar">Desativar a IA (a conversa volta para a equipe)</option>
+          </select>
+        </Field>
+      );
+      if (desligar) {
+        return (
+          <>
+            {acaoIa}
+            <Field label="Motivo (aparece para a equipe)">
+              <input className="input" value={cfg.motivo ?? ''} maxLength={300} placeholder="Ex.: lead pediu para falar com uma pessoa" onChange={(e) => set({ motivo: e.target.value || undefined })} />
+            </Field>
+            <Aviso>Desliga a IA na conversa do contato na hora: a IA para de responder e a conversa vai para a equipe.</Aviso>
+          </>
+        );
+      }
       return (
         <>
+          {acaoIa}
           <FalhaLista lista={agentes} oque="os agentes" />
           <Field label="Agente" hint={agentes.carregando ? 'Carregando agentes…' : undefined}>
             <select className="input" value={cfg.agentId ?? ''} onChange={(e) => set({ agentId: e.target.value || undefined })}>

@@ -428,7 +428,7 @@ function EditorRamos({ ramos, onMudar }: { ramos: Ramo[]; onMudar: (r: Ramo[]) =
         </button>
       </div>
       <p className="text-[11px] leading-snug text-muted">
-        Ganha o <strong>primeiro</strong> ramo que casar, de cima para baixo. Um ramo <strong>NONE</strong> sem regras é o “quando nada bate”.
+        Ganha o <strong>primeiro</strong> ramo que casar, de cima para baixo. Se <strong>nenhum</strong> bater, o contato segue pela saída <strong>Senão</strong> do nó (ligue-a a uma mensagem, à equipe ou a “Encerrar”). Texto compara sem acento e sem maiúscula; depois de um menu, “1”, “2”… valem como a opção.
       </p>
 
       {ramos.map((ramo, i) => (
