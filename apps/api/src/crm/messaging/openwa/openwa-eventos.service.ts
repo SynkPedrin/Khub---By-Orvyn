@@ -73,8 +73,10 @@ export class OpenWaEventosService {
         where: { id: integ.id },
         data: {
           status: STATUS_INTEGRACAO[estado],
-          health: estado === 'conectado' ? 'ok' : estado === 'erro' ? 'error' : 'unknown',
-          erro: estado === 'conectado' ? null : motivo,
+          // Caiu ou deu erro DEPOIS de ter conectado: 'down' acende o aviso de integração
+          // quebrada no sino (SettingsService) — a equipe fica sabendo na hora.
+          health: estado === 'conectado' ? 'ok' : (estado === 'desconectado' || estado === 'erro') && integ.status === 'connected' ? 'down' : estado === 'erro' ? 'error' : 'unknown',
+          erro: estado === 'conectado' ? null : estado === 'desconectado' && integ.status === 'connected' ? `WhatsApp desconectado${motivo ? ` (${motivo})` : ''}: gere um novo QR ou código em Integrações.` : motivo,
           ...(estado === 'conectado' && integ.status !== 'connected' ? { connectedAt: new Date() } : {}),
           updatedAt: new Date(),
         },

@@ -167,3 +167,11 @@ test('assinatura do OpenWA: só passa HMAC-SHA256 do corpo cru com o segredo cer
   assert.equal(assinaturaOpenWaConfere(ok, 'outro-segredo-123456', corpo), false);
   assert.equal(assinaturaOpenWaConfere(undefined, 'segredo-1234567890', corpo), false);
 });
+
+test('vigia: sessão que já conectou e caiu (ex.: depois de reiniciar o gateway) é religada sem QR', async () => {
+  const { m, st } = motor({ status: 'ready' });
+  await m.iniciar(S, { esperaMs: 100 });
+  st.status = 'disconnected';
+  await m._vigiar();
+  assert.ok(st.chamadas.some((c) => c.m === 'POST' && c.p === '/api/sessions/owa-1/start'), 'pediu start');
+});

@@ -55,7 +55,8 @@ test('5xx: tenta de novo com o MESMO eventId e corpo; backoff do contrato', asyn
   await fila.parar();
   assert.equal(new Set(corpos).size, 1, 'corpo (e eventId) idênticos');
   assert.deepEqual(BACKOFF_MS.slice(0, 4), [2000, 10000, 60000, 300000]);
-  assert.equal(BACKOFF_MS.length, 6, 'até 6 novas tentativas');
+  const total = BACKOFF_MS.reduce((a, b) => a + b, 0);
+  assert.ok(total >= 23 * 3_600_000 && total <= 25 * 3_600_000, 'insiste por ~24 h: KHUB fora do ar não perde mensagem');
 });
 
 test('fila persiste em disco: reinício reenvia o mesmo evento', async () => {

@@ -162,6 +162,8 @@ export class MotorOpenWA {
     if (s.phone) c.numero = normalizarNumero(s.phone) || c.numero;
     if (s.pushName) c.nome = s.pushName;
     c.erro = estado === 'erro' ? String(s.lastError || s.status || 'erro').slice(0, 200) : null;
+    // Já conectou alguma vez (também depois de o gateway reiniciar): o vigia religa se cair.
+    if (estado === 'conectado' || s.connectedAt) c.jaConectou = true;
     this._mudarEstado(c, estado, { publicar, motivo });
   }
 
@@ -293,6 +295,14 @@ export class MotorOpenWA {
   }
 
   async _vigiar() {
+    // A cada ~10 min: reentrega o que o OpenWA não conseguiu entregar ao gateway
+    // (gateway reiniciando, por exemplo). O KHUB descarta duplicadas pelo id.
+    this.voltasVigia = (this.voltasVigia || 0) + 1;
+    if (this.voltasVigia % 10 === 0) {
+      await this._api('POST', '/api/webhooks/delivery-failures/redrive', {}, 60_000)
+        .then((r) => { if (r && (r.redriven || r.count || r.total)) log.info('openwa_reentregou', { r }); })
+        .catch((e) => log.warn('openwa_reentrega_falhou', { erro: e }));
+    }
     for (const c of this.sessoes.values()) {
       if (!c.owaId || this.encerrando) continue;
       const antes = c.estado;

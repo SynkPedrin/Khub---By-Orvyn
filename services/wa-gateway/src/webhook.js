@@ -4,7 +4,8 @@
 // (escrita atômica: tmp + rename) ANTES de qualquer tentativa de entrega, então
 // reinício do processo não perde evento. Entregue (2xx) → arquivo apagado.
 // 5xx / timeout / erro de rede / 408 / 429 → nova tentativa com backoff
-// 2 s, 10 s, 60 s, 5 min, 5 min, 5 min (até 6 novas tentativas), sempre com o
+// 2 s, 10 s, 60 s, 5 min ×3, 15 min ×4 e depois a cada 30 min, por ~24 h
+// (KHUB fora do ar num deploy ou queda não perde mensagem), sempre com o
 // MESMO eventId e o mesmo corpo; só timestamp e assinatura são refeitos.
 // Outros 4xx ou tentativas esgotadas → move para `<DATA_DIR>/fila-falhas/`.
 import fs from 'node:fs';
@@ -13,7 +14,11 @@ import { randomUUID } from 'node:crypto';
 import { assinar, agoraSeg } from './util.js';
 import { log } from './log.js';
 
-export const BACKOFF_MS = [2_000, 10_000, 60_000, 300_000, 300_000, 300_000];
+export const BACKOFF_MS = [
+  2_000, 10_000, 60_000, 300_000, 300_000, 300_000,
+  ...Array(4).fill(900_000),
+  ...Array(44).fill(1_800_000),
+];
 const TIMEOUT_MS = 15_000;
 const CONCORRENCIA = 4;
 
