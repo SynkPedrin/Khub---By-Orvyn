@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { PreviaPeca } from '@/components/aprovacoes/PreviaPeca';
 import { useCallback, useEffect, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { cx } from '@/components/ui';
@@ -69,14 +70,7 @@ export default function AprovacoesMobile() {
             <li key={p.id}>
               <Link href={`/m/aprovacoes/${p.id}`} className="flex gap-3 rounded-2xl border border-line bg-surface p-3 active:scale-[0.99]">
                 <span className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-surface2">
-                  {p.capaId && p.capaMime?.startsWith('image/') ? (
-                    <ImagemProtegida src={urlArquivo(p.id, p.capaId)} alt="" className="h-full w-full object-cover" />
-                  ) : (
-                    <span className="grid h-full w-full place-items-center text-brand">
-                      <Icon name={p.tipo === 'roteiro' ? 'note' : p.tipo === 'video' ? 'video' : p.capaMime === 'application/pdf' ? 'file' : 'paperclip'} size={26} />
-                    </span>
-                  )}
-                  {p.qtdArquivos > 1 && <span className="absolute bottom-1 right-1 rounded-md bg-black/70 px-1.5 text-[10px] font-bold text-white">+{p.qtdArquivos - 1}</span>}
+                  <PreviaPeca p={p} miniatura />
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="mb-1 flex items-center gap-2">

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { PreviaPeca } from '@/components/aprovacoes/PreviaPeca';
 import { useCallback, useEffect, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { BannerNotificacoes, Esqueleto, ImagemProtegida, fmtDataHora, fmtDia, fmtHora, fmtRelativo, useAtualizarAoVoltar, diaSP } from '@/components/mobile/ui';
@@ -77,14 +78,7 @@ export default function InicioMobile() {
               {pendentes.slice(0, 8).map((p) => (
                 <Link key={p.id} href={`/m/aprovacoes/${p.id}`} className="w-[78%] shrink-0 snap-start overflow-hidden rounded-3xl border border-line bg-surface active:scale-[0.99]">
                   <div className="relative aspect-[4/3] w-full bg-surface2">
-                    {p.capaId && p.capaMime?.startsWith('image/') ? (
-                      <ImagemProtegida src={urlArquivo(p.id, p.capaId)} alt={p.titulo} className="h-full w-full object-cover" />
-                    ) : (
-                      <div className="h-full w-full overflow-hidden px-4 pb-4 pt-12 text-[13px] leading-relaxed text-muted">
-                        <Icon name={p.tipo === 'roteiro' ? 'note' : p.tipo === 'video' ? 'video' : 'file'} size={22} className="mb-2 hidden text-brand" />
-                        <p className="line-clamp-5 whitespace-pre-line">{p.trecho ?? 'Toque para ver os detalhes.'}</p>
-                      </div>
-                    )}
+                    <PreviaPeca p={p} />
                     <span className="absolute left-3 top-3 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-bold text-white">{ROTULO_TIPO[p.tipo]}{p.versao > 1 ? ` · v${p.versao}` : ''}</span>
                   </div>
                   <div className="p-4">

@@ -48,6 +48,10 @@ interface LinhaLista {
   criadoPorNome: string | null;
   capaId: string | null;
   capaMime: string | null;
+  /** Nome do arquivo da capa (PDF/documento aparece na prévia pelo nome). */
+  capaNome: string | null;
+  /** Link externo (Canva, Drive, YouTube…): a prévia mostra o site. */
+  linkExterno: string | null;
   qtdArquivos: number;
   qtdComentarios: number;
   trecho: string | null;
@@ -97,13 +101,14 @@ export class AprovacoesService {
              a.publicar_em AS "publicarEm", a.prazo_em AS "prazoEm", a.enviada_em AS "enviadaEm",
              a.respondido_em AS "respondidoEm", a.created_at AS "createdAt", a.updated_at AS "updatedAt",
              (SELECT u.nome FROM users u WHERE u.identity_id = a.criado_por LIMIT 1) AS "criadoPorNome",
-             capa.id AS "capaId", capa.mime AS "capaMime",
+             capa.id AS "capaId", capa.mime AS "capaMime", capa.nome AS "capaNome", a.link_externo AS "linkExterno",
              (SELECT count(*)::int FROM aprovacao_arquivos x WHERE x.aprovacao_id = a.id) AS "qtdArquivos",
              (SELECT count(*)::int FROM aprovacao_comentarios c WHERE c.aprovacao_id = a.id AND c.texto <> '') AS "qtdComentarios",
              left(coalesce(a.conteudo, a.legenda, a.descricao), 220) AS trecho
       FROM aprovacoes a
       LEFT JOIN LATERAL (
-        SELECT x.id, x.mime FROM aprovacao_arquivos x WHERE x.aprovacao_id = a.id ORDER BY x.ordem, x.created_at LIMIT 1
+        -- Capa: a primeira IMAGEM, se houver; senão o primeiro arquivo (PDF/documento).
+        SELECT x.id, x.mime, x.nome FROM aprovacao_arquivos x WHERE x.aprovacao_id = a.id ORDER BY (x.mime LIKE 'image/%') DESC, x.ordem, x.created_at LIMIT 1
       ) capa ON true
       WHERE a.tenant_id = ${tenantId}::uuid
         AND (${f.incluirRascunhos}::boolean OR a.enviada_em IS NOT NULL)
@@ -234,6 +239,9 @@ export class AprovacoesService {
       if (atual.tipo === 'arte' && atual.qtdArquivos === 0 && !atual.linkExterno) throw new BadRequestException('Anexe a arte antes de enviar.');
       if (atual.tipo === 'roteiro' && !atual.conteudo) throw new BadRequestException('Escreva o roteiro antes de enviar.');
       if (atual.tipo === 'video' && !atual.linkExterno && atual.qtdArquivos === 0) throw new BadRequestException('Coloque o link do vídeo antes de enviar.');
+      // Qualquer tipo: o cliente precisa ver ALGO (28/11: "Cronograma" foi enviado vazio).
+      const temConteudo = atual.qtdArquivos > 0 || !!atual.linkExterno || !!atual.conteudo?.trim() || !!atual.legenda?.trim() || !!atual.descricao?.trim();
+      if (!temConteudo) throw new BadRequestException('A peça está vazia: anexe um arquivo, coloque um link ou escreva o texto antes de enviar.');
       const reenvio = atual.enviadaEm !== null;
       if (reenvio && atual.status === 'pendente') throw new ConflictException('Já está com o cliente aguardando resposta.');
       const versao = reenvio ? atual.versao + 1 : atual.versao;
@@ -319,8 +327,8 @@ export class AprovacoesService {
   // ── Apoio ───────────────────────────────────────────────────────────────
 
   private async exigir(tx: Tx, tenantId: string, id: string) {
-    const [a] = await tx.$queryRaw<{ tipo: TipoAprovacao; titulo: string; status: StatusAprovacao; versao: number; enviadaEm: Date | null; criadoPor: string | null; conteudo: string | null; linkExterno: string | null; qtdArquivos: number }[]>`
-      SELECT tipo, titulo, status, versao, enviada_em AS "enviadaEm", criado_por AS "criadoPor", conteudo, link_externo AS "linkExterno",
+    const [a] = await tx.$queryRaw<{ tipo: TipoAprovacao; titulo: string; status: StatusAprovacao; versao: number; enviadaEm: Date | null; criadoPor: string | null; conteudo: string | null; linkExterno: string | null; legenda: string | null; descricao: string | null; qtdArquivos: number }[]>`
+      SELECT tipo, titulo, status, versao, enviada_em AS "enviadaEm", criado_por AS "criadoPor", conteudo, link_externo AS "linkExterno", legenda, descricao,
              (SELECT count(*)::int FROM aprovacao_arquivos x WHERE x.aprovacao_id = a.id) AS "qtdArquivos"
       FROM aprovacoes a WHERE a.tenant_id = ${tenantId}::uuid AND a.id = ${id}::uuid FOR UPDATE`;
     if (!a) throw new NotFoundException('Aprovação não encontrada');

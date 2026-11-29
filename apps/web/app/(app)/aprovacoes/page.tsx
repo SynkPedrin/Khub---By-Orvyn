@@ -6,6 +6,7 @@ import { Button, Card, Field, Input } from '@/components/ui';
 import { Icon } from '@/components/icons';
 import { SkeletonRows } from '@/components/kit';
 import { ImagemProtegida, StatusPill, fmtDataHora, fmtRelativo } from '@/components/mobile/ui';
+import { PreviaPeca } from '@/components/aprovacoes/PreviaPeca';
 import { ApiError } from '@/lib/api-error';
 import {
   aprovacoes,
@@ -115,14 +116,7 @@ function AprovacoesPagina() {
           {lista.map((p) => (
             <button key={p.id} type="button" onClick={() => { setCriando(false); setAberta(p.id); }} className="card group overflow-hidden p-0 text-left transition hover:border-brand-border">
               <div className="relative aspect-[4/3] w-full bg-surface2">
-                {p.capaId && p.capaMime?.startsWith('image/') ? (
-                  <ImagemProtegida src={urlArquivo(p.id, p.capaId)} alt="" className="h-full w-full object-cover" />
-                ) : (
-                  <div className="h-full overflow-hidden px-4 pb-4 pt-12 text-[13px] leading-relaxed text-muted">
-                    <Icon name={p.tipo === 'roteiro' ? 'note' : p.tipo === 'video' ? 'video' : 'file'} size={22} className="mb-2 hidden text-brand" />
-                    <p className="line-clamp-5 whitespace-pre-line">{p.trecho ?? 'Sem conteúdo ainda.'}</p>
-                  </div>
-                )}
+                <PreviaPeca p={p} equipe={equipe} />
                 <span className="absolute left-3 top-3 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-bold text-white">{ROTULO_TIPO[p.tipo]}{p.versao > 1 ? ` · v${p.versao}` : ''}</span>
               </div>
               <div className="space-y-2 p-4">
@@ -271,6 +265,8 @@ function Painel({ id, equipe, onFechar, onMudou, onCriada }: { id: string | null
 
   const tipo = form.tipo;
   const podeEnviar = equipe && id && det && det.status !== 'aprovado' && !(det.enviadaEm && det.status === 'pendente');
+  // O cliente precisa ver algo: arquivo, link ou texto (28/11: "Cronograma" foi enviado vazio).
+  const pecaVazia = !!det && det.arquivos.length === 0 && !form.linkExterno?.trim() && !form.conteudo?.trim() && !form.legenda?.trim() && !form.descricao?.trim();
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={id ? 'Peça para aprovação' : 'Nova peça'}>
@@ -411,11 +407,12 @@ function Painel({ id, equipe, onFechar, onMudou, onCriada }: { id: string | null
               <div className="flex flex-wrap items-center gap-2">
                 {editavel && <Button variant="ghost" onClick={() => void salvar()} disabled={salvando}>{salvando ? 'Salvando…' : id ? 'Salvar' : 'Criar rascunho'}</Button>}
                 {podeEnviar && (
-                  <Button onClick={enviar} disabled={enviando}>
+                  <Button onClick={enviar} disabled={enviando || pecaVazia} title={pecaVazia ? 'Anexe um arquivo, coloque um link ou escreva o texto antes de enviar' : undefined}>
                     <Icon name="send" size={16} /> {enviando ? 'Enviando…' : det?.enviadaEm ? 'Enviar nova versão' : 'Enviar para aprovação'}
                   </Button>
                 )}
                 {det?.enviadaEm && det.status === 'pendente' && <span className="text-sm text-muted">Aguardando o cliente responder.</span>}
+                {podeEnviar && pecaVazia && <span className="text-sm text-warning">A peça está vazia: anexe um arquivo, um link ou o texto para o cliente ver.</span>}
                 {id && <button type="button" onClick={remover} className="ml-auto rounded-lg p-2 text-muted hover:bg-danger-soft hover:text-danger" aria-label="Apagar peça"><Icon name="trash" size={16} /></button>}
               </div>
             </>

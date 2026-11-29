@@ -27,6 +27,10 @@ export interface AprovacaoResumo {
   criadoPorNome: string | null;
   capaId: string | null;
   capaMime: string | null;
+  /** Nome do arquivo da capa (PDF/documento aparece pelo nome na prévia). */
+  capaNome?: string | null;
+  /** Link externo (Canva, Drive, YouTube…): a prévia mostra o site. */
+  linkExterno?: string | null;
   qtdArquivos: number;
   qtdComentarios: number;
   trecho: string | null;
@@ -130,4 +134,29 @@ export async function prepararArquivo(f: File): Promise<{ nome: string; mime: st
   if (!blob || blob.size > LIMITE) throw new Error('Imagem grande demais mesmo comprimida.');
   const nome = f.name.replace(/\.[^.]+$/, '') + (mime === 'image/webp' ? '.webp' : '.jpg');
   return { nome, mime, base64: await paraBase64(blob) };
+}
+
+/** De onde é o link da peça, para a prévia ("Canva", "Google Drive"…) e a miniatura do YouTube. */
+export function descreverLink(url: string | null | undefined): { site: string; host: string; youtubeId: string | null } | null {
+  if (!url) return null;
+  let u: URL;
+  try { u = new URL(url); } catch { return null; }
+  const host = u.hostname.replace(/^www\./, '');
+  const SITES: [RegExp, string][] = [
+    [/(^|\.)canva\.(com|link)$/, 'Canva'],
+    [/^(drive|docs)\.google\.com$/, 'Google Drive'],
+    [/(^|\.)figma\.com$/, 'Figma'],
+    [/(^|\.)(youtube\.com|youtu\.be)$/, 'YouTube'],
+    [/(^|\.)vimeo\.com$/, 'Vimeo'],
+    [/(^|\.)frame\.io$/, 'Frame.io'],
+    [/(^|\.)dropbox\.com$/, 'Dropbox'],
+    [/(^|\.)(instagram\.com)$/, 'Instagram'],
+    [/(^|\.)notion\.(so|site)$/, 'Notion'],
+  ];
+  const site = SITES.find(([re]) => re.test(host))?.[1] ?? host;
+  let youtubeId: string | null = null;
+  if (host === 'youtu.be') youtubeId = u.pathname.slice(1).split('/')[0] || null;
+  else if (/youtube\.com$/.test(host)) youtubeId = u.searchParams.get('v') ?? (u.pathname.match(/^\/(?:shorts|embed|live)\/([\w-]{6,})/)?.[1] ?? null);
+  if (youtubeId && !/^[\w-]{6,20}$/.test(youtubeId)) youtubeId = null;
+  return { site, host, youtubeId };
 }
