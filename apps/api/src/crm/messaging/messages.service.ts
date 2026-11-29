@@ -294,8 +294,11 @@ export class MessagesService {
         conv = await tx.conversation.update({ where: { id: conv.id }, data: { ultimaPrevia: input.texto.slice(0, 140), ultimaHora: hora, status: 'aberta', updatedAt: new Date() } });
       }
       const msg = await tx.message.create({ data: { tenantId: input.tenantId, conversationId: conv.id, autorTipo: 'humano', corpo: input.texto, hora, idempotencyKey: `celular:${input.providerMessageId}` }, select: { id: true } });
-      return { deduped: false as const, conversationId: conv.id, messageId: msg.id, hora };
+      // Equipe respondeu pelo celular numa conversa da IA: a IA sai (mesma transação).
+      const assumiu = (await this.atendimento?.aoEquipeResponderPeloCelular?.(tx, input.tenantId, conv.id)) ?? null;
+      return { deduped: false as const, conversationId: conv.id, messageId: msg.id, hora, assumiu };
     });
+    if (!r.deduped && r.assumiu) this.atendimento.publicar(input.tenantId, r.assumiu);
     if (!r.deduped) {
       this.eventos.publicar(input.tenantId, 'message.created', { conversationId: r.conversationId, id: r.messageId!, de: 'humano', texto: input.texto, hora: r.hora! });
       this.eventos.publicar(input.tenantId, 'conversation.updated', { id: r.conversationId, ultimaPrevia: input.texto.slice(0, 140), ultimaHora: r.hora! });

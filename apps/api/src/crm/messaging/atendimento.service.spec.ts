@@ -94,3 +94,23 @@ describe('AtendimentoService — ações do Inbox', () => {
     await expect(sem.svc.estadoInicial(sem.tx as never, 'WhatsApp')).resolves.toEqual({ atendimento: 'humano', agentId: null });
   });
 });
+
+describe('AtendimentoService.aoEquipeResponderPeloCelular (piloto automático + secretária no celular)', () => {
+  const montar = (atendimento: 'ia' | 'humano') => {
+    const update = jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: 'conv1', atendimento: data.atendimento, agentId: 'ag1', assigneeId: null, handoffMotivo: data.handoffMotivo }));
+    const tx = { conversation: { findUnique: jest.fn(async () => ({ atendimento })), update }, $executeRaw: jest.fn(async () => 1) };
+    const svc = new AtendimentoService({} as never, { publicar: jest.fn() } as never);
+    return { svc, tx, update };
+  };
+  it('conversa com a IA: passa para a equipe com motivo (o piloto automático não puxa de volta)', async () => {
+    const { svc, tx, update } = montar('ia');
+    const r = await svc.aoEquipeResponderPeloCelular(tx as never, 'T', 'conv1');
+    expect(r).toMatchObject({ atendimento: 'humano', handoffMotivo: 'equipe respondeu pelo celular' });
+    expect(update.mock.calls[0][0].data).toMatchObject({ atendimento: 'humano', handoffMotivo: 'equipe respondeu pelo celular' });
+  });
+  it('conversa já com a equipe: não mexe', async () => {
+    const { svc, tx, update } = montar('humano');
+    expect(await svc.aoEquipeResponderPeloCelular(tx as never, 'T', 'conv1')).toBeNull();
+    expect(update).not.toHaveBeenCalled();
+  });
+});

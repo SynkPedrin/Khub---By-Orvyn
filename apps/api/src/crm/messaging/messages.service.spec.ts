@@ -207,6 +207,31 @@ describe('MessagesService.receberHumano — equipe digitando direto no celular (
     expect(a.conversas[0].atendimento).toBe('humano');
   });
 
+  it('piloto automático: secretária respondeu pelo celular numa conversa da IA → a IA sai e a tela é avisada', async () => {
+    const a = ambiente({
+      contatos: [{ id: 'c1', nome: 'Marina', telefone: '+55 11 99999-1111' }],
+      conversas: [{ id: 'conv1', contactId: 'c1', canal: 'WhatsApp', atendimento: 'ia', agentId: 'ag1' }],
+    });
+    const estado = { id: 'conv1', atendimento: 'humano', agentId: 'ag1', assigneeId: null, handoffMotivo: 'equipe respondeu pelo celular' };
+    const atendimento = { ...a.atendimento, aoEquipeResponderPeloCelular: jest.fn(async () => estado), publicar: jest.fn() };
+    await new MessagesService(a.prisma, stevo(true), evolutionDesligada(), new ConfigService(), a.eventos, atendimento as never, a.stevoApi).receberHumano(ENVIADA);
+    expect(atendimento.aoEquipeResponderPeloCelular).toHaveBeenCalledWith(expect.anything(), TENANT, 'conv1');
+    expect(atendimento.publicar).toHaveBeenCalledWith(TENANT, estado);
+  });
+
+  it('eco do que o próprio KHUB/IA enviou NÃO tira a IA da conversa', async () => {
+    const a = ambiente({
+      contatos: [{ id: 'c1', nome: 'Marina', telefone: '+55 11 99999-1111' }],
+      conversas: [{ id: 'conv1', contactId: 'c1', canal: 'WhatsApp', atendimento: 'ia', agentId: 'ag1' }],
+    });
+    const atendimento = { ...a.atendimento, aoEquipeResponderPeloCelular: jest.fn(async () => null), publicar: jest.fn() };
+    a.mensagens.push({ id: 'msg-ia', tenantId: TENANT, conversationId: 'conv1', autorTipo: 'ia', corpo: 'Oi! Aqui é a Carol.', providerId: null });
+    (a.tx.message.findFirst as jest.Mock).mockImplementation(async ({ where }: any) => (where.providerId ? null : a.mensagens.find((m) => m.id === 'msg-ia')));
+    const r = await new MessagesService(a.prisma, stevo(true), evolutionDesligada(), new ConfigService(), a.eventos, atendimento as never, a.stevoApi).receberHumano({ ...ENVIADA, texto: 'Oi! Aqui é a Carol.' });
+    expect(r).toEqual({ deduped: true });
+    expect(atendimento.aoEquipeResponderPeloCelular).not.toHaveBeenCalled();
+  });
+
   it('IDEMPOTÊNCIA: reentrega do mesmo evento não duplica nem republica', async () => {
     const a = ambiente({ contatos: [{ id: 'c1', nome: 'Marina', telefone: '+55 11 99999-1111' }], dedupe: true });
     const r = await new MessagesService(a.prisma, stevo(true), evolutionDesligada(), new ConfigService(), a.eventos, a.atendimento, a.stevoApi).receberHumano(ENVIADA);

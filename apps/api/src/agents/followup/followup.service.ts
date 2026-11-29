@@ -272,7 +272,7 @@ export class FollowupService {
       regra: await tx.agentFollowupRule.findUnique({ where: { id: fu.ruleId } }),
       agente: await tx.agent.findUnique({ where: { id: fu.agentId } }),
       contato: await tx.contact.findUnique({ where: { id: fu.contactId }, select: { nome: true, optedOutAt: true, lastInboundAt: true, tags: true } }),
-      conv: await tx.conversation.findUnique({ where: { id: fu.conversationId }, select: { atendimento: true, assigneeId: true } }),
+      conv: await tx.conversation.findUnique({ where: { id: fu.conversationId }, select: { atendimento: true, assigneeId: true, handoffMotivo: true } }),
       compromisso: await tx.agendaCompromisso.findFirst({ where: { contactId: fu.contactId, createdAt: { gt: fu.createdAt }, status: { in: ['agendado', 'confirmado'] } }, select: { id: true } }),
       enviadosHoje: await tx.agentFollowup.count({ where: { contactId: fu.contactId, status: 'enviado', executadoEm: { gte: new Date(Date.now() - 24 * 3_600_000) } } }),
       tenant: await tx.tenant.findUnique({ where: { id: tenantId }, select: { nome: true, nicho: true } }),
@@ -286,7 +286,8 @@ export class FollowupService {
       respondeuDepois: !!ctx.contato?.lastInboundAt && ctx.contato.lastInboundAt > referencia,
       convertido: perfil.convertido,
       optout: !!ctx.contato?.optedOutAt,
-      humanoAssumiu: ctx.conv?.atendimento === 'humano' && !!ctx.conv.assigneeId,
+      // Com a equipe = alguém assumiu OU a conversa foi entregue (transferência da IA, celular, gatilho por tag).
+      humanoAssumiu: ctx.conv?.atendimento === 'humano' && (!!ctx.conv.assigneeId || !!ctx.conv.handoffMotivo),
       agendou: !!ctx.compromisso,
       desinteresse: perfil.intencao === 'desinteresse',
     });

@@ -57,6 +57,19 @@ export class AtendimentoService {
   }
 
   /**
+   * A equipe respondeu PELO CELULAR (mensagem do próprio número, fora do KHUB)
+   * numa conversa que estava com a IA: a IA sai na hora, senão a secretária e a
+   * IA respondiam o mesmo paciente (piloto automático, 29/11). Sem responsável
+   * (não sabemos quem digitou), com motivo gravado: o piloto automático não
+   * puxa de volta (só assume conversa sem motivo) e "Devolver para a IA" funciona.
+   */
+  async aoEquipeResponderPeloCelular(tx: Tx, tenantId: string, conversationId: string): Promise<EstadoAtendimento | null> {
+    const conv = await tx.conversation.findUnique({ where: { id: conversationId }, select: { atendimento: true } });
+    if (!conv || conv.atendimento !== 'ia') return null;
+    return this.gravar(tx, tenantId, conversationId, { atendimento: 'humano', handoffMotivo: 'equipe respondeu pelo celular', handoffAt: new Date() }, { tipo: 'sistema' }, 'atendimento.celular_assumiu');
+  }
+
+  /**
    * Humano enviou mensagem manualmente numa conversa da IA: ele assumiu.
    * Roda DENTRO da transação do envio, para não existir janela em que a IA
    * responde por cima do humano.
