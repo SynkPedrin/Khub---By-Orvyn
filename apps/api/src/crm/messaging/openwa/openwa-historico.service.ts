@@ -29,6 +29,7 @@ export function corpoDaMensagem(m: { texto?: string | null; tipo?: string | null
   const t = (m.texto ?? '').trim();
   if (t) return t.slice(0, 4000);
   const tipo = (m.tipo ?? '') as TipoEntrada;
+  if (m.tipo === 'outro') return '📎 Mídia ou mensagem interativa';
   return ROTULO_MIDIA[tipo] ?? (m.tipo && m.tipo !== 'texto' ? `[${m.tipo}]` : '');
 }
 

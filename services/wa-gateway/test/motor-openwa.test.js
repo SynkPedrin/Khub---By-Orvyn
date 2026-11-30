@@ -57,7 +57,7 @@ test('estado, tipo e número: mapeamentos puros', () => {
   assert.equal(estadoDoStatus('failed'), 'erro');
   assert.equal(estadoDoStatus('disconnected'), 'desconectado');
   assert.equal(tipoOpenWa('voice'), 'audio');
-  assert.equal(tipoOpenWa('location'), 'outro');
+  assert.equal(tipoOpenWa('location'), 'localizacao');
   assert.equal(numeroDaMensagemOpenWa({ chatId: '5511999998888@c.us', kind: 'individual' }), '5511999998888');
   assert.equal(numeroDaMensagemOpenWa({ chatId: '12345@lid', kind: 'individual', senderPhone: '5511977776666' }), '5511977776666');
   assert.equal(numeroDaMensagemOpenWa({ chatId: '1203@g.us', isGroup: true }), null);

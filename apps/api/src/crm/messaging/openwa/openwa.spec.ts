@@ -26,7 +26,7 @@ describe('open-wa — sessão e textos', () => {
   it('corpo: texto, legenda ou rótulo da mídia; vazio fica de fora', () => {
     expect(corpoDaMensagem({ texto: ' oi ', tipo: 'texto' })).toBe('oi');
     expect(corpoDaMensagem({ texto: '', tipo: 'audio' })).toBe('🎤 Áudio');
-    expect(corpoDaMensagem({ texto: '', tipo: 'outro' })).toBe('[outro]');
+    expect(corpoDaMensagem({ texto: '', tipo: 'outro' })).toBe('📎 Mídia ou mensagem interativa');
     expect(corpoDaMensagem({ texto: '', tipo: 'texto' })).toBe('');
   });
   it('a chave de dedupe do histórico é a mesma da entrada ao vivo', () => {

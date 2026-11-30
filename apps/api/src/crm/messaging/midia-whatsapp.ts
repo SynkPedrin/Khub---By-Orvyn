@@ -77,6 +77,14 @@ const CLASSE_DO_TIPO: Record<TipoEntrada, ClasseMidia> = {
   audio: 'audio',
   video: 'video',
   documento: 'document',
+  // Sem mídia para baixar: cartão, localização, enquete, ligação… são só texto na bolha.
+  localizacao: 'image',
+  contato: 'image',
+  enquete: 'image',
+  ligacao: 'image',
+  pedido: 'image',
+  produto: 'image',
+  pagamento: 'image',
 };
 
 /**

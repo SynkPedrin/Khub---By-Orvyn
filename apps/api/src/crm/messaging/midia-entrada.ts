@@ -7,7 +7,7 @@
  * base64/data) e o webhook registra só os NOMES das chaves que chegaram (nunca
  * valores) para confirmarmos o formato real no primeiro evento.
  */
-export type TipoEntrada = 'figurinha' | 'imagem' | 'audio' | 'video' | 'documento';
+export type TipoEntrada = 'figurinha' | 'imagem' | 'audio' | 'video' | 'documento' | 'localizacao' | 'contato' | 'enquete' | 'ligacao' | 'pedido' | 'produto' | 'pagamento';
 
 export interface MidiaEntrada {
   tipo: TipoEntrada;
@@ -28,6 +28,10 @@ export function tipoDeEntrada(tipo: string | null): TipoEntrada | null {
     case 'audio': case 'audiomessage': case 'ptt': case 'voice': return 'audio';
     case 'video': case 'videomessage': return 'video';
     case 'document': case 'documentmessage': return 'documento';
+    case 'location': case 'locationmessage': return 'localizacao';
+    case 'vcard': case 'contact_card': case 'contactcardmessage': return 'contato';
+    case 'poll_creation': case 'pollcreationmessage': return 'enquete';
+    case 'call_log': case 'callmessage': return 'ligacao';
     default: return null;
   }
 }
@@ -36,7 +40,9 @@ export function tipoDeEntrada(tipo: string | null): TipoEntrada | null {
 export function extrairMidia(data: Record<string, unknown> | null | undefined): MidiaEntrada | null {
   const d = data ?? {};
   const tipo = tipoDeEntrada(s(d.type));
-  if (!tipo) return null;
+  // Tipos sem arquivo para baixar (localização, cartão de contato, enquete…):
+  // viram texto na bolha pelo rótulo, nunca mídia.
+  if (!tipo || ['localizacao', 'contato', 'enquete', 'ligacao', 'pedido', 'produto', 'pagamento'].includes(tipo)) return null;
   const m = (d.media && typeof d.media === 'object' && !Array.isArray(d.media) ? d.media : {}) as Record<string, unknown>;
   const pega = (...k: string[]) => { for (const c of k) { const v = s(m[c]) ?? s(d[c]); if (v) return v; } return null; };
   const url = pega('url', 'link', 'media_url', 'mediaUrl', 'download_url', 'downloadUrl', 'direct_path');
@@ -68,6 +74,13 @@ export const ROTULO_MIDIA: Record<TipoEntrada, string> = {
   audio: '🎤 Áudio',
   video: '🎬 Vídeo',
   documento: '📎 Documento',
+  localizacao: '📍 Localização',
+  contato: '👤 Cartão de contato',
+  enquete: '📊 Enquete',
+  ligacao: '📞 Ligação',
+  pedido: '🛒 Pedido',
+  produto: '🛍️ Produto',
+  pagamento: '💳 Pagamento',
 };
 
 /**

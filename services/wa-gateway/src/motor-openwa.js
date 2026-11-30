@@ -42,7 +42,7 @@ export function estadoDoStatus(status) {
   }
 }
 
-const TIPOS = { text: 'texto', image: 'imagem', video: 'video', audio: 'audio', voice: 'audio', document: 'documento', sticker: 'figurinha' };
+const TIPOS = { text: 'texto', chat: 'texto', image: 'imagem', video: 'video', audio: 'audio', voice: 'audio', ptt: 'audio', document: 'documento', sticker: 'figurinha', location: 'localizacao', vcard: 'contato', contact_card: 'contato', poll_creation: 'enquete', call_log: 'ligacao', order: 'pedido', product: 'produto', payment: 'pagamento', buttons_response: 'texto', list_response: 'texto' };
 export const tipoOpenWa = (t) => TIPOS[t] || 'outro';
 
 /** Número do contato de uma mensagem do OpenWA (null = grupo, status, canal ou @lid sem número). */
