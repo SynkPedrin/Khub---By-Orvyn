@@ -35,6 +35,16 @@ export function ehCelular(): boolean {
   });
 }
 
+/** Tela do app do celular equivalente a uma rota do KHUB completo. Null = sem equivalente (fica na desktop). */
+export function rotaMobileDe(pathnameDesktop: string): string | null {
+  if (pathnameDesktop === '/' || pathnameDesktop === '/dashboard') return '/m';
+  if (pathnameDesktop.startsWith('/conversas')) return `/m/conversas${pathnameDesktop.slice('/conversas'.length)}`;
+  if (pathnameDesktop.startsWith('/agenda')) return `/m/agenda${pathnameDesktop.slice('/agenda'.length)}`;
+  if (pathnameDesktop.startsWith('/aprovacoes')) return `/m/aprovacoes${pathnameDesktop.slice('/aprovacoes'.length)}`;
+  if (pathnameDesktop.startsWith('/clientes')) return `/m/clientes${pathnameDesktop.slice('/clientes'.length)}`;
+  return null;
+}
+
 /** Rota do KHUB completo equivalente a uma tela do app do cliente (/m). */
 export function rotaDesktopDe(pathnameMobile: string): string | null {
   if (pathnameMobile.startsWith('/m/aprovacoes')) return '/aprovacoes';

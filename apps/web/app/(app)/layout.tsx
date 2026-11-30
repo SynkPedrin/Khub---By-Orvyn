@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
+import { ehCelular, rotaMobileDe } from '@/lib/dispositivo';
 import { MotionConfig } from 'framer-motion';
 import { Sidebar } from '@/components/shell/Sidebar';
 import { BottomNav } from '@/components/shell/BottomNav';
@@ -26,6 +27,16 @@ import { ToastProvider, useFocusTrap, useScrollLock } from '@/components/kit';
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const [drawer, setDrawer] = useState(false);
   const pathname = usePathname();
+  const router = useRouter();
+
+  // Celular no NAVEGADOR caindo na versão de computador: redireciona para a
+  // tela equivalente do app (/m), que é feita para o dedo. Sem equivalente,
+  // fica na desktop (pipeline, marketing…).
+  useEffect(() => {
+    if (!ehCelular()) return;
+    const destino = rotaMobileDe(pathname);
+    if (destino && destino !== pathname) router.replace(destino);
+  }, [pathname, router]);
 
   // Navegar fecha o drawer — inclusive quando a navegação parte de um link
   // dentro do conteúdo, não só da sidebar.

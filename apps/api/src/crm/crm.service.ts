@@ -982,14 +982,15 @@ export class CrmService {
     });
   }
 
-  /** As `limite` mensagens mais recentes de UMA conversa, em ordem cronológica. */
-  async mensagensDaConversa(tenantId: string, id: string, limite = 300) {
+  /** As `limite` mensagens mais recentes de UMA conversa, em ordem cronológica. Com `antes` (ISO), a página mais antiga a partir dali — o app carrega o histórico todo. */
+  async mensagensDaConversa(tenantId: string, id: string, limite = 300, antes?: string) {
     return this.prisma.withTenant(tenantId, async (tx) => {
       const conv = await tx.conversation.findFirst({ where: { id }, select: { id: true, contact: { select: { id: true, fotoEm: true } } } });
       if (!conv) throw new NotFoundException('conversa não encontrada');
+      const antesData = antes && !Number.isNaN(Date.parse(antes)) ? new Date(antes) : null;
       const [total, recentes] = await Promise.all([
         tx.message.count({ where: { conversationId: id } }),
-        tx.message.findMany({ where: { conversationId: id }, orderBy: { createdAt: 'desc' }, take: limite }),
+        tx.message.findMany({ where: { conversationId: id, ...(antesData ? { createdAt: { lt: antesData } } : {}) }, orderBy: { createdAt: 'desc' }, take: limite }),
       ]);
       // Origem da mensagem (migration 036): nome do workflow/atendente, não só o id
       // — o Inbox não tem como resolver isso sozinho (workflow/user são tenant-scoped).
@@ -1007,13 +1008,16 @@ export class CrmService {
       // Foto de perfil: abrir a conversa agenda a revalidação se a URL assinada
       // venceu (background — a resposta nunca espera a Stevo).
       this.avatares.revalidarSeVencido(tenantId, conv.contact);
+      const maisAntiga = recentes[recentes.length - 1]?.createdAt ?? null;
+      const temMais = maisAntiga ? (await tx.message.count({ where: { conversationId: id, createdAt: { lt: maisAntiga } } })) > 0 : false;
       return {
-        id, total,
+        id, total, temMais,
         mensagens: recentes.reverse().map((m) => ({
           id: m.id, de: m.autorTipo, texto: formatarListaGhl(m.corpo), hora: m.hora, status: m.deliveryStatus, agentId: m.agentId, criadaEm: m.createdAt.toISOString(),
-          // Digitada no WhatsApp do celular (importada ou ao vivo), mesmo critério do Inbox:
-          // autor humano sem `enviadoPorId` e chave do celular. O app mostra "Equipe · pelo WhatsApp".
-          peloCelular: m.autorTipo === 'humano' && !m.enviadoPorId && (m.idempotencyKey?.startsWith('celular:') ?? false),
+          // Escrita no WhatsApp do celular, ao vivo ('celular:') ou vinda do backup do histórico
+          // ('wa:' + 'historico'): o app mostra "Equipe · pelo WhatsApp", não "Equipe" genérico.
+          peloCelular: m.autorTipo === 'humano' && !m.enviadoPorId
+            && ((m.idempotencyKey?.startsWith('celular:') ?? false) || ((m.idempotencyKey?.startsWith('wa:') ?? false) && m.deliveryStatus === 'historico')),
           agentNome: m.agentId ? nomeAgente.get(m.agentId) ?? null : null,
           workflowId: m.workflowId, workflowNome: m.workflowId ? nomeWorkflow.get(m.workflowId) ?? null : null,
           enviadoPorId: m.enviadoPorId, enviadoPorNome: m.enviadoPorId ? nomeUsuario.get(m.enviadoPorId) ?? null : null,

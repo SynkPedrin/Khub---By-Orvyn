@@ -199,8 +199,8 @@ export class CrmController {
   }
 
   @Get('conversations/:id/messages')
-  conversationMessages(@TenantId() tenantId: string, @Param('id', ParseUUIDPipe) id: string) {
-    return this.crm.mensagensDaConversa(tenantId, id);
+  conversationMessages(@TenantId() tenantId: string, @Param('id', ParseUUIDPipe) id: string, @Query('antes') antes?: string) {
+    return this.crm.mensagensDaConversa(tenantId, id, 300, antes);
   }
 
   /** Marcar como lida não é ação de negócio — não polui a auditoria. */

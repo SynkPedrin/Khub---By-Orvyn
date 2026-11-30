@@ -113,6 +113,8 @@ export interface Empresa360 {
   camposCustom?: Record<string, unknown>;
 }
 export type Atendimento = 'ia' | 'humano';
+const cacheConversa = new Map<string, { conversa: Promise<Conversa>; mensagens: Promise<{ id: string; total: number; temMais?: boolean; mensagens: MensagemConversa[] }> }>();
+
 export interface Conversa {
   id: string; nome: string; canal: string; ultimaPrevia: string | null; naoLidas: number; ultimaHora: string | null;
   /** Quem responde agora (ADR-0030). */
@@ -214,11 +216,25 @@ export const crm = {
   conversations: (qs = '') => req<Conversa[]>(`conversations${qs ? `?${qs}` : ''}`),
   /** Uma conversa só (tela de conversa do app não baixa a lista inteira). */
   conversa: (id: string) => req<Conversa>(`conversations/${id}`),
+  /**
+   * Pré-aquece conversa+mensagens no toque do item da lista: ao abrir, os
+   * dados já estão a caminho (a tela consome com `conversaQuente`).
+   */
+  conversaQuente: (id: string) => {
+    const c = cacheConversa.get(id);
+    if (c) return c;
+    const quente = { conversa: req<Conversa>(`conversations/${id}`), mensagens: req<{ id: string; total: number; temMais?: boolean; mensagens: MensagemConversa[] }>(`conversations/${id}/messages`) };
+    cacheConversa.set(id, quente);
+    // Vale por 15 s: dali em diante pode estar velha; some sozinha.
+    setTimeout(() => { if (cacheConversa.get(id) === quente) cacheConversa.delete(id); }, 15_000);
+    quente.conversa.catch(() => cacheConversa.delete(id));
+    return quente;
+  },
   atendentes: () => req<Atendente[]>('atendentes'),
   mudarAtendimento: (id: string, body: { acao: 'assumir' | 'devolver_ia' | 'atribuir'; agentId?: string; assigneeId?: string }) =>
     req<EstadoAtendimento>(`conversations/${id}/atendimento`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
   /** Mensagens de UMA conversa (as 300 mais recentes) + total. */
-  mensagens: (conversationId: string) => req<{ id: string; total: number; mensagens: MensagemConversa[] }>(`conversations/${conversationId}/messages`),
+  mensagens: (conversationId: string, antes?: string) => req<{ id: string; total: number; temMais?: boolean; mensagens: MensagemConversa[] }>(`conversations/${conversationId}/messages${antes ? `?antes=${encodeURIComponent(antes)}` : ''}`),
   marcarLida: (conversationId: string) => req<{ ok: boolean }>(`conversations/${conversationId}/lida`, { method: 'POST' }),
   sendMessage: (conversationId: string, texto: string, key: string = crypto.randomUUID()) =>
     req<SendResult>(`conversations/${conversationId}/messages`, { method: 'POST', headers: { 'content-type': 'application/json', 'idempotency-key': key }, body: JSON.stringify({ texto }) }),

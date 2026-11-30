@@ -102,7 +102,7 @@ export default function ConversasMobile() {
               <Link
                 href={`/m/conversas/${c.id}`}
                 className="flex items-center gap-3 px-3 py-3 active:bg-surface2"
-                onTouchStart={pressao.aoIniciar(c)}
+                onTouchStart={(e) => { crm.conversaQuente(c.id).mensagens.catch(() => undefined); pressao.aoIniciar(c)(); }}
                 onTouchEnd={pressao.aoSoltar}
                 onTouchMove={pressao.aoSoltar}
                 onMouseDown={pressao.aoIniciar(c)}

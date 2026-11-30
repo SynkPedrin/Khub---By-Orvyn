@@ -18,18 +18,26 @@ export default function ConversaMobile() {
   const vibrar = useVibrar();
   const [conv, setConv] = useState<Conversa | null>(null);
   const [msgs, setMsgs] = useState<MensagemConversa[] | null>(null);
+  const [temMais, setTemMais] = useState(false);
+  const [carregandoAntigas, setCarregandoAntigas] = useState(false);
+  const listaRef = useRef<HTMLDivElement>(null);
   const [texto, setTexto] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState('');
   const fimRef = useRef<HTMLDivElement>(null);
   const qtdAntes = useRef(0);
 
+  const primeira = useRef(true);
   const carregar = useCallback(async () => {
     try {
-      // Conversa única (não a lista de 300): a tela abre e atualiza leve.
-      const [c, m] = await Promise.all([crm.conversa(id), crm.mensagens(id)]);
+      // 1ª carga: consome o fetch disparado no toque da lista (já está a
+      // caminho — a conversa abre praticamente instantânea). Depois, busca direta.
+      const fonte = primeira.current ? crm.conversaQuente(id) : null;
+      primeira.current = false;
+      const [c, m] = await Promise.all(fonte ? [fonte.conversa, fonte.mensagens] : [crm.conversa(id), crm.mensagens(id)]);
       setConv(c);
       setMsgs(m.mensagens);
+      setTemMais(!!m.temMais);
     } catch {
       setErro('Não consegui carregar a conversa.');
     }
@@ -70,6 +78,26 @@ export default function ConversaMobile() {
       setErro('Não consegui enviar. Tente de novo.');
     } finally {
       setEnviando(false);
+    }
+  };
+
+  // Histórico completo: cada toque traz a página anterior, sem pular a rolagem.
+  const carregarAntigas = async () => {
+    if (!msgs?.length || carregandoAntigas) return;
+    setCarregandoAntigas(true);
+    const lista = listaRef.current;
+    const alturaAntes = lista?.scrollHeight ?? 0;
+    const topoAntes = lista?.scrollTop ?? 0;
+    try {
+      const maisAntiga = msgs[0]?.criadaEm;
+      const pagina = await crm.mensagens(id, maisAntiga);
+      setMsgs((atual) => [...pagina.mensagens, ...(atual ?? [])]);
+      setTemMais(!!pagina.temMais);
+      requestAnimationFrame(() => { if (lista) lista.scrollTop = lista.scrollHeight - alturaAntes + topoAntes; });
+    } catch {
+      setErro('Não consegui carregar as mensagens antigas.');
+    } finally {
+      setCarregandoAntigas(false);
     }
   };
 
@@ -120,13 +148,20 @@ export default function ConversaMobile() {
         </div>
       )}
 
-      <div className="flex-1 space-y-2 pb-36">
+      <div ref={listaRef} className="flex-1 space-y-2 pb-36">
         {!msgs ? (
           <Esqueleto linhas={5} />
         ) : msgs.length === 0 ? (
           <p className="py-10 text-center text-sm text-muted">Nenhuma mensagem ainda.</p>
         ) : (
-          msgs.map((m) => {
+          <>
+          {temMais && (
+            <button type="button" onClick={() => void carregarAntigas()} disabled={carregandoAntigas}
+              className="mx-auto mb-2 flex items-center gap-2 rounded-full bg-surface2 px-4 py-2 text-[13px] font-semibold text-muted disabled:opacity-50">
+              {carregandoAntigas ? 'Carregando…' : 'Ver mensagens anteriores'}
+            </button>
+          )}
+          {msgs.map((m) => {
             const nossa = m.de !== 'contato';
             const status = m.status && STATUS_ENVIO[m.status];
             return (
@@ -143,7 +178,8 @@ export default function ConversaMobile() {
                 </div>
               </div>
             );
-          })
+          })}
+          </>
         )}
         <div ref={fimRef} />
       </div>

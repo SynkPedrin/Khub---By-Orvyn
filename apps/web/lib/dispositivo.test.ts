@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ehCelularPor, rotaDesktopDe } from './dispositivo';
+import { rotaMobileDe, ehCelularPor, rotaDesktopDe } from './dispositivo';
 
 const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const WIN = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0';
@@ -29,5 +29,16 @@ describe('rotaDesktopDe', () => {
     expect(rotaDesktopDe('/m/agenda')).toBe('/agenda');
     expect(rotaDesktopDe('/m/perfil')).toBe('/configuracoes');
     expect(rotaDesktopDe('/m')).toBeNull();
+  });
+});
+
+describe('rotaMobileDe', () => {
+  it('celular no navegador vai para a tela equivalente do app; sem equivalente, fica', () => {
+    expect(rotaMobileDe('/')).toBe('/m');
+    expect(rotaMobileDe('/conversas')).toBe('/m/conversas');
+    expect(rotaMobileDe('/conversas/abc-123')).toBe('/m/conversas/abc-123');
+    expect(rotaMobileDe('/agenda')).toBe('/m/agenda');
+    expect(rotaMobileDe('/aprovacoes/x')).toBe('/m/aprovacoes/x');
+    expect(rotaMobileDe('/pipeline')).toBeNull();
   });
 });
