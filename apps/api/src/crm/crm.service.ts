@@ -1011,6 +1011,9 @@ export class CrmService {
         id, total,
         mensagens: recentes.reverse().map((m) => ({
           id: m.id, de: m.autorTipo, texto: formatarListaGhl(m.corpo), hora: m.hora, status: m.deliveryStatus, agentId: m.agentId, criadaEm: m.createdAt.toISOString(),
+          // Digitada no WhatsApp do celular (importada ou ao vivo), mesmo critério do Inbox:
+          // autor humano sem `enviadoPorId` e chave do celular. O app mostra "Equipe · pelo WhatsApp".
+          peloCelular: m.autorTipo === 'humano' && !m.enviadoPorId && (m.idempotencyKey?.startsWith('celular:') ?? false),
           agentNome: m.agentId ? nomeAgente.get(m.agentId) ?? null : null,
           workflowId: m.workflowId, workflowNome: m.workflowId ? nomeWorkflow.get(m.workflowId) ?? null : null,
           enviadoPorId: m.enviadoPorId, enviadoPorNome: m.enviadoPorId ? nomeUsuario.get(m.enviadoPorId) ?? null : null,

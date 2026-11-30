@@ -37,12 +37,14 @@ import { ApiError } from './api-error';
  * eram 2 a 6 chamadas idênticas por carga no log. Agora a primeira cria a
  * promessa e as demais esperam nela.
  */
-let renovacaoEmCurso: Promise<boolean> | null = null;
+type Renovacao = 'ok' | 'expirada' | 'indisponivel';
+let renovacaoEmCurso: Promise<Renovacao> | null = null;
 
-function renovarSessao(): Promise<boolean> {
+function renovarSessao(): Promise<Renovacao> {
   renovacaoEmCurso ??= fetch('/api/auth/refresh', { method: 'POST' })
-    .then((r) => r.ok)
-    .catch(() => false)
+    // 502 = API acordando (Render gratuito hiberna): NÃO é sessão inválida.
+    .then((r): Renovacao => (r.ok ? 'ok' : r.status === 502 ? 'indisponivel' : 'expirada'))
+    .catch((): Renovacao => 'indisponivel')
     .finally(() => {
       // Libera para a próxima vez que um 401 aparecer.
       renovacaoEmCurso = null;
@@ -84,8 +86,15 @@ export async function chamarApi<T>(url: string, opts?: RequestInit): Promise<T> 
   let r = await executar();
 
   if (r.status === 401) {
-    if (await renovarSessao()) {
+    const renovacao = await renovarSessao();
+    if (renovacao === 'ok') {
       r = await executar();
+    } else if (renovacao === 'indisponivel') {
+      // API acordando: espera e tenta de novo UMA vez em vez de deslogar.
+      // Só o 401 de verdade (sessão inválida) derruba para o login.
+      await new Promise((res) => setTimeout(res, 6_000));
+      r = await executar();
+      if (r.status === 401 && (await renovarSessao()) === 'ok') r = await executar();
     } else {
       void encerrarSessao();
       throw new ApiError(401, { title: 'Sessão expirada' });

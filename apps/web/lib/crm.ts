@@ -134,6 +134,8 @@ export interface Conversa {
 }
 export interface MensagemConversa {
   id: string; de: string; texto: string; hora: string | null; status?: string; agentId?: string | null; criadaEm?: string;
+  /** Escrita no WhatsApp do celular da clínica (não no KHUB). */
+  peloCelular?: boolean;
   /** Nome da agente de IA que enviou (de='ia') — ex.: "Ana". */
   agentNome?: string | null;
   /** Origem (migration 036): automação que enviou (de='automacao') ou atendente que digitou (de='humano'). */

@@ -132,7 +132,7 @@ export default function ConversaMobile() {
             return (
               <div key={m.id} className={cx('flex', nossa ? 'justify-end' : 'justify-start')}>
                 <div className={cx('max-w-[82%] rounded-2xl px-3 py-2 text-[15px] leading-snug', nossa ? 'rounded-br-md bg-brand-soft text-fg' : 'rounded-bl-md border border-line bg-surface text-fg')}>
-                  {nossa && <p className="mb-0.5 text-[10px] font-bold uppercase tracking-wide text-brand">{m.agentNome ?? m.enviadoPorNome ?? m.workflowNome ?? AUTOR[m.de] ?? m.de}</p>}
+                  {nossa && <p className="mb-0.5 text-[10px] font-bold uppercase tracking-wide text-brand">{m.agentNome ?? m.enviadoPorNome ?? m.workflowNome ?? (m.peloCelular ? 'Equipe · pelo WhatsApp' : AUTOR[m.de] ?? m.de)}</p>}
                   <p className="whitespace-pre-wrap break-words">{m.texto}</p>
                   <p className="mt-1 text-right text-[10px] text-faint">
                     {m.criadaEm ? fmtDataHora(m.criadaEm) : m.hora}
