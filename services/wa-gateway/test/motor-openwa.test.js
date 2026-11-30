@@ -5,6 +5,7 @@ import { MotorOpenWA, estadoDoStatus, numeroDaMensagemOpenWa, tipoOpenWa } from 
 import { assinaturaOpenWaConfere } from '../src/http.js';
 
 const S = 'khub-c5b82d42-cd59-443e-bb3d-c0c8cbdad2a3';
+const AGORA = Math.floor(Date.now() / 1000);
 
 /** OpenWA falso: guarda as chamadas e responde como a API 0.25. */
 function openwaFalso({ status = 'qr_ready', envio } = {}) {
@@ -106,14 +107,14 @@ test('eventos: mensagem recebida, enviada pelo celular, @lid, grupo e ack viram 
   const { m, fila } = motor({ status: 'ready' });
   await m.iniciar(S, { esperaMs: 100 });
   const base = { sessionId: 'owa-1' };
-  await m.receberEvento({ ...base, event: 'message.received', data: { id: 'm1', chatId: '5511999998888@c.us', kind: 'individual', body: 'oi', type: 'text', timestamp: 100, fromMe: false, contact: { pushName: 'Ana' } } });
-  await m.receberEvento({ ...base, event: 'message.sent', data: { id: 'm2', chatId: '5511999998888@c.us', kind: 'individual', body: 'resposta', type: 'text', timestamp: 101, fromMe: true } });
-  await m.receberEvento({ ...base, event: 'message.received', data: { id: 'm3', chatId: '999@lid', kind: 'individual', body: 'lid', type: 'text', timestamp: 102, fromMe: false, senderPhone: '5511977776666' } });
-  await m.receberEvento({ ...base, event: 'message.received', data: { id: 'm4', chatId: '1203@g.us', isGroup: true, kind: 'group', body: 'grupo', type: 'text', timestamp: 103 } });
+  await m.receberEvento({ ...base, event: 'message.received', data: { id: 'm1', chatId: '5511999998888@c.us', kind: 'individual', body: 'oi', type: 'text', timestamp: AGORA, fromMe: false, contact: { pushName: 'Ana' } } });
+  await m.receberEvento({ ...base, event: 'message.sent', data: { id: 'm2', chatId: '5511999998888@c.us', kind: 'individual', body: 'resposta', type: 'text', timestamp: AGORA + 1, fromMe: true } });
+  await m.receberEvento({ ...base, event: 'message.received', data: { id: 'm3', chatId: '999@lid', kind: 'individual', body: 'lid', type: 'text', timestamp: AGORA + 2, fromMe: false, senderPhone: '5511977776666' } });
+  await m.receberEvento({ ...base, event: 'message.received', data: { id: 'm4', chatId: '1203@g.us', isGroup: true, kind: 'group', body: 'grupo', type: 'text', timestamp: AGORA + 3 } });
   await m.receberEvento({ ...base, event: 'message.ack', data: { messageId: 'm2', status: 'read' } });
   const msgs = fila.de('mensagem').map((x) => x.dados);
   assert.equal(msgs.length, 3);
-  assert.deepEqual(msgs[0], { id: 'm1', numero: '5511999998888', deMim: false, texto: 'oi', tipo: 'texto', timestamp: 100, nomeContato: 'Ana' });
+  assert.deepEqual(msgs[0], { id: 'm1', numero: '5511999998888', deMim: false, texto: 'oi', tipo: 'texto', timestamp: AGORA, nomeContato: 'Ana' });
   assert.equal(msgs[1].deMim, true);
   assert.equal(msgs[2].numero, '5511977776666');
   assert.deepEqual(fila.de('mensagem.status')[0].dados, { ids: ['m2'], estado: 'lido' });
@@ -174,4 +175,27 @@ test('vigia: sessão que já conectou e caiu (ex.: depois de reiniciar o gateway
   st.status = 'disconnected';
   await m._vigiar();
   assert.ok(st.chamadas.some((c) => c.m === 'POST' && c.p === '/api/sessions/owa-1/start'), 'pediu start');
+});
+
+test('anti-spam: mensagem antiga entregue como "nova" ao conectar NÃO vai ao KHUB (vem pelo backup)', async () => {
+  const { m, fila } = motor({ status: 'ready' });
+  await m.iniciar(S, { esperaMs: 100 });
+  const antiga = Math.floor(Date.now() / 1000) - 3 * 3600;
+  await m.receberEvento({ sessionId: 'owa-1', event: 'message.received', data: { id: 'velha', chatId: '5511999998888@c.us', kind: 'individual', body: 'oi de ontem', type: 'text', timestamp: antiga, fromMe: false } });
+  await m.receberEvento({ sessionId: 'owa-1', event: 'message.received', data: { id: 'nova', chatId: '5511999998888@c.us', kind: 'individual', body: 'oi agora', type: 'text', timestamp: Math.floor(Date.now() / 1000), fromMe: false } });
+  assert.deepEqual(fila.de('mensagem').map((x) => x.dados.id), ['nova']);
+});
+
+test('anti-spam: status, chamada e aviso de sistema sem texto não viram mensagem; contato salvo vem marcado', async () => {
+  const { m, fila } = motor({ status: 'ready' });
+  await m.iniciar(S, { esperaMs: 100 });
+  const agora = Math.floor(Date.now() / 1000);
+  const base = { sessionId: 'owa-1', event: 'message.received' };
+  await m.receberEvento({ ...base, data: { id: 'false_status@broadcast_X_1@lid', chatId: '1@lid', kind: 'individual', body: '', type: 'image', timestamp: agora, senderPhone: '5511900000009' } });
+  await m.receberEvento({ ...base, data: { id: 'c1', chatId: '5511999990001@c.us', kind: 'individual', body: '', type: 'call', timestamp: agora } });
+  await m.receberEvento({ ...base, data: { id: 'e2e', chatId: '5511999990002@c.us', kind: 'individual', body: '', type: 'e2e_notification', timestamp: agora } });
+  await m.receberEvento({ ...base, data: { id: 'ok', chatId: '5511999990003@c.us', kind: 'individual', body: 'Oi, tudo bem?', type: 'text', timestamp: agora, contact: { name: 'Carolina Fornecedora', pushName: 'Carol' } } });
+  const msgs = fila.de('mensagem').map((x) => x.dados);
+  assert.deepEqual(msgs.map((x) => x.id), ['ok']);
+  assert.equal(msgs[0].salvoNoCelular, true);
 });

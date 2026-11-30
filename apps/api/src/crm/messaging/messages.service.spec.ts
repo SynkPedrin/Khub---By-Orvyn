@@ -243,6 +243,22 @@ describe('MessagesService.receberHumano — equipe digitando direto no celular (
 });
 
 describe('MessagesService.receiveInbound — entrada do WhatsApp', () => {
+  it('contato salvo na agenda do celular: entra como "Contato" com origem própria (sem boas-vindas de lead)', async () => {
+    const a = ambiente({});
+    await new MessagesService(a.prisma, stevo(true), evolutionDesligada(), new ConfigService(), a.eventos, a.atendimento, a.stevoApi).receiveInbound({ tenantId: TENANT, fromNumber: '5511999992222', fromName: 'Carolina Fornecedora', text: 'Oi!', providerMessageId: 'wamid-ag', salvoNoCelular: true });
+    expect(a.contatos[0]).toMatchObject({ origem: 'WhatsApp (agenda do celular)', tag: 'Contato' });
+  });
+
+  it('lead novo avisa no celular da equipe (push) com a origem; conversa da IA sem lead novo não avisa', async () => {
+    const a = ambiente({});
+    const push = { enviar: jest.fn(async () => 1) };
+    const svc = new MessagesService(a.prisma, stevo(true), evolutionDesligada(), new ConfigService(), a.eventos, a.atendimento, a.stevoApi, undefined, undefined, undefined, push as never);
+    (a.tx.conversation.findUnique as jest.Mock).mockImplementation(async () => ({ nome: 'Ana', atendimento: 'humano', contact: { nome: 'Ana', atribuicao: { fonte: 'meta_ads' }, origem: 'WhatsApp' } }));
+    await svc.receiveInbound({ tenantId: TENANT, fromNumber: '5511999993333', fromName: 'Ana', text: 'Vi o anúncio', providerMessageId: 'wamid-push' });
+    await new Promise((r) => setImmediate(r));
+    expect(push.enviar).toHaveBeenCalledWith(TENANT, null, expect.objectContaining({ titulo: 'Novo lead · Meta Ads', url: expect.stringMatching(/^\/m\/conversas\//) }));
+  });
+
   const ENTRADA = { tenantId: TENANT, fromNumber: '5511999991111', text: 'Oi, tenho interesse', providerMessageId: 'wamid-1' };
 
   /** BUG-012: número cru vs telefone formatado criava contato duplicado. */

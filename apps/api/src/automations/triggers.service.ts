@@ -220,6 +220,9 @@ export class TriggersService {
         return this.canalBate(cfg.canal, ctx.mensagem?.canal)
           && (!cfg.contem || String(job.dados.texto ?? '').toLowerCase().includes(cfg.contem.toLowerCase()));
       case 'gatilho.contato_criado':
+        // Contato que a equipe chamou primeiro pelo celular não é lead entrando:
+        // sem isso, quem a secretária acabou de chamar recebia boas-vindas/menu.
+        if (['WhatsApp (equipe)', 'WhatsApp (agenda do celular)'].some((o) => normalizarTermo(job.dados.origem) === normalizarTermo(o))) return false;
         return !cfg.origem?.trim() || normalizarTermo(cfg.origem) === normalizarTermo(job.dados.origem);
       case 'gatilho.negocio_criado':
         return !cfg.stageId || cfg.stageId === (job.dados.stageId as string);

@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { origemDoLead } from './origem-lead';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DomainEventsService } from '../../events/domain-events.service';
@@ -43,7 +44,7 @@ export class ConversasService {
       const rows = await tx.conversation.findMany({
         where: { id: { in: ids.map((r) => r.id) } },
         orderBy: { updatedAt: 'desc' },
-        include: { contact: { select: { id: true, telefone: true, email: true, fotoUrl: true, empresa: true, tag: true, tags: true } } },
+        include: { contact: { select: { id: true, telefone: true, email: true, fotoUrl: true, empresa: true, tag: true, tags: true, origem: true, atribuicao: true } } },
       });
       // Quem tem foto durável (1 query na página): a tela só chama /api/fotos
       // para esses — sem flag, cada avatar de contato sem foto gerava um 404.
@@ -68,7 +69,7 @@ export class ConversasService {
         atualizadaEm: c.updatedAt.toISOString(),
         etiquetas: etiquetasDoContato(c.contact),
         contextoExterno: c.contextoExterno ?? null,
-        contato: c.contact ? { id: c.contact.id, telefone: c.contact.telefone, email: c.contact.email, fotoUrl: c.contact.fotoUrl, empresa: c.contact.empresa, temFoto: comFoto.has(c.contact.id) } : null,
+        contato: c.contact ? { id: c.contact.id, telefone: c.contact.telefone, email: c.contact.email, fotoUrl: c.contact.fotoUrl, empresa: c.contact.empresa, temFoto: comFoto.has(c.contact.id), lead: origemDoLead(c.contact.atribuicao, c.contact.origem) } : null,
         mensagens: [] as { id: string; de: string; texto: string; hora: string | null; status: string; agentId: string | null }[],
       }));
     });

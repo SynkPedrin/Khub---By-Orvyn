@@ -17,6 +17,13 @@ import { horaCurta } from '../../common/hora';
 import { ehPedidoDeOptOut } from '../../common/optout';
 import { AtribuicaoService } from '../atribuicao.service';
 import { casarLink, toqueDeLink, type LinkParaMatch } from '../links-rastreados';
+import { PushService } from '../../push/push.service';
+import { origemDoLead } from './origem-lead';
+
+/** `contacts.origem` de quem a equipe chamou primeiro pelo celular (não é lead entrando). */
+export const ORIGEM_EQUIPE_CELULAR = 'WhatsApp (equipe)';
+/** `contacts.origem` de quem já estava salvo na agenda do celular da clínica (não é lead novo). */
+export const ORIGEM_AGENDA_CELULAR = 'WhatsApp (agenda do celular)';
 
 /**
  * Autoria do envio. `humano` com `identityId` = alguém digitou no Inbox (e por
@@ -52,6 +59,8 @@ export interface InboundInput {
    * NÃO roda — o anúncio é evidência mais forte que o texto.
    */
   referral?: boolean;
+  /** Contato salvo na agenda do celular (nome salvo): paciente/fornecedor, não lead novo. */
+  salvoNoCelular?: boolean;
 }
 
 @Injectable()
@@ -70,7 +79,27 @@ export class MessagesService {
     @Optional() private readonly canais?: CanaisService,
     @Optional() private readonly atribuicao?: AtribuicaoService,
     @Optional() private readonly openwa?: OpenWaProvider,
+    @Optional() private readonly push?: PushService,
   ) {}
+
+  /**
+   * Aviso no celular da equipe (Web Push) quando chega mensagem que precisa de
+   * gente: conversa com a equipe, ou lead NOVO (mesmo com a IA atendendo).
+   * Vai para todos os aparelhos inscritos na conta — a secretária nunca fica
+   * de fora por a conversa estar atribuída a outra pessoa. Nunca derruba a entrada.
+   */
+  private async avisarEquipe(tenantId: string, conversationId: string, texto: string, contatoNovo: boolean): Promise<void> {
+    if (!this.push) return;
+    const c = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.conversation.findUnique({ where: { id: conversationId }, select: { nome: true, atendimento: true, contact: { select: { nome: true, atribuicao: true, origem: true } } } }),
+    );
+    if (!c || (c.atendimento === 'ia' && !contatoNovo)) return;
+    const nome = c.contact?.nome || c.nome || 'Contato';
+    const origem = origemDoLead(c.contact?.atribuicao, c.contact?.origem);
+    const titulo = contatoNovo ? `Novo lead${origem ? ` · ${origem.rotulo}` : ''}` : `${nome}${origem ? ` · ${origem.rotulo}` : ''}`;
+    const corpo = (contatoNovo ? `${nome}: ${texto}` : texto).slice(0, 160) + (c.atendimento === 'ia' ? ' (IA atendendo)' : '');
+    await this.push.enviar(tenantId, null, { titulo, corpo, url: `/m/conversas/${conversationId}`, tag: `conv-${conversationId}` });
+  }
 
   /** Implementação por nome (o nome é decidido POR TENANT dentro da transação). */
   private impl(nome: ProvedorNome): MessagingProvider {
@@ -212,19 +241,26 @@ export class MessagesService {
     let status=ctx.msg.deliveryStatus;
     let erro=ctx.msg.deliveryError;
     if (ctx.send && ctx.phone) {
+      let result: { providerId?: string } | undefined;
       try {
         // Nunca cai para o telefone real fora de produção (a trava acima garante que existe).
         const destination=this.emProducao() ? ctx.phone : this.config.get('STEVO_TEST_NUMBER')!;
         const impl: MessagingProvider=this.impl(ctx.providerNome);
-        const result=midia && impl.sendMedia ? await impl.sendMedia(destination,midia,ctx.instance,idempotencyKey) : await impl.sendText(destination,texto,ctx.instance,idempotencyKey);
-        await this.prisma.withTenant(tenantId,tx=>tx.message.update({where:{id:ctx.msg.id,tenantId},data:{deliveryStatus:'sent',providerId:result.providerId,sentAt:new Date()}}));
-        status='sent';
+        result=(midia && impl.sendMedia ? await impl.sendMedia(destination,midia,ctx.instance,idempotencyKey) : await impl.sendText(destination,texto,ctx.instance,idempotencyKey)) ?? {};
       } catch(error) {
         // Network timeout and 5xx can happen AFTER acceptance. Keep evidence and
         // require reconciliation instead of risking another commercial message.
         status=error instanceof DeliveryError ? error.retryable ? 'pending' : error.uncertain ? 'unknown' : 'failed' : 'unknown';
         erro=error instanceof DeliveryError ? error.message : 'provider_acceptance_unknown';
+        if (!(error instanceof DeliveryError)) this.log.error(`envio ${ctx.msg.id} (${ctx.providerNome}) falhou sem resposta do provedor: ${(error as Error)?.message ?? error}`);
         await this.prisma.withTenant(tenantId,tx=>tx.message.update({where:{id:ctx.msg.id,tenantId},data:{deliveryStatus:status,deliveryError:erro}}));
+      }
+      if (result) {
+        // O provedor ACEITOU: é enviado. Falha ao gravar o id depois disso não pode
+        // virar "aceite incerto" (29/11: a mensagem chegava e o fluxo parava como falha).
+        status='sent';
+        await this.prisma.withTenant(tenantId,tx=>tx.message.update({where:{id:ctx.msg.id,tenantId},data:{deliveryStatus:'sent',providerId:result!.providerId ?? null,sentAt:new Date()}}))
+          .catch((e: Error) => this.log.error(`envio ${ctx.msg.id} aceito pelo provedor, mas gravar o id falhou: ${e.message}`));
       }
     } else if(status==='sending') status='unknown';
     this.eventos.publicar(tenantId,'message.created',{conversationId,id:ctx.msg.id,de:autor.tipo==='ia'?'ia':'humano',texto,hora:ctx.msg.hora ?? this.hora(),agentId:autor.tipo==='ia'?autor.agentId:null});
@@ -249,8 +285,9 @@ export class MessagesService {
       this.eventos.publicar(input.tenantId, 'message.created', { conversationId: r.conversationId, id: r.messageId!, de: 'contato', texto: input.text, hora: r.hora! });
       this.eventos.publicar(input.tenantId, 'conversation.updated', { id: r.conversationId, ultimaPrevia: input.text.slice(0, 140), ultimaHora: r.hora!, naoLidas: r.naoLidas! });
       if (r.contatoNovo) {
-        this.eventos.publicar(input.tenantId, 'contact.created', { id: r.contactId!, nome: r.contactNome!, origem: 'WhatsApp' });
+        this.eventos.publicar(input.tenantId, 'contact.created', { id: r.contactId!, nome: r.contactNome!, origem: input.salvoNoCelular ? ORIGEM_AGENDA_CELULAR : 'WhatsApp' });
       }
+      void this.avisarEquipe(input.tenantId, r.conversationId, input.text, !!r.contatoNovo).catch((e: Error) => this.log.warn(`aviso no celular falhou: ${e.message}`));
     }
     return r.deduped ? { deduped: true } : { conversationId: r.conversationId };
   }
@@ -274,7 +311,9 @@ export class MessagesService {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${input.tenantId + ':' + input.numeroContato},0))`;
       const achadoId = await acharContatoPorTelefone(tx, input.numeroContato);
       const existente = achadoId ? await tx.contact.findUnique({ where: { id: achadoId } }) : null;
-      const contact = existente ?? (await tx.contact.create({ data: { tenantId: input.tenantId, nome: input.numeroContato, telefone: input.numeroContato, tag: 'Lead', origem: 'WhatsApp' } }));
+      // Contato que a EQUIPE chamou primeiro pelo celular: origem própria, para o
+      // gatilho "contato criado" NÃO mandar boas-vindas/menu a quem a secretária já está atendendo.
+      const contact = existente ?? (await tx.contact.create({ data: { tenantId: input.tenantId, nome: input.numeroContato, telefone: input.numeroContato, tag: 'Lead', origem: ORIGEM_EQUIPE_CELULAR } }));
       const hora = this.hora();
       let conv = await tx.conversation.findFirst({ where: { contactId: contact.id, canal: 'WhatsApp' } });
       if (!conv) {
@@ -321,7 +360,7 @@ export class MessagesService {
       if (!contact) {
         // `origem` = canal da entrada (a conversa abaixo é sempre de WhatsApp). Antes ficava
         // nula e o outbox (db/050, que lê `contacts.origem`) publicava "Manual".
-        contact = await tx.contact.create({ data: { tenantId: input.tenantId, nome: input.fromName || input.fromNumber, telefone: input.fromNumber, tag: 'Lead', origem: 'WhatsApp', ultimoContatoAt: new Date() } });
+        contact = await tx.contact.create({ data: { tenantId: input.tenantId, nome: input.fromName || input.fromNumber, telefone: input.fromNumber, tag: input.salvoNoCelular ? 'Contato' : 'Lead', origem: input.salvoNoCelular ? ORIGEM_AGENDA_CELULAR : 'WhatsApp', ultimoContatoAt: new Date() } });
       }
       // Link rastreado (db/080): só para CONTATO NOVO sem referral — 1 query
       // extra nesse caso, zero para contato existente. O `?.` protege os specs

@@ -1,10 +1,11 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type { AtendimentoConversa } from '@khub/types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DomainEventsService } from '../../events/domain-events.service';
 import { modoDoAgente } from '../../common/modo-agente';
 import { contatoNoPublico, publicoDoAgente } from '../../common/publico-agente';
+import { PushService } from '../../push/push.service';
 
 type Tx = Prisma.TransactionClient;
 
@@ -40,6 +41,7 @@ export class AtendimentoService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly eventos: DomainEventsService,
+      @Optional() private readonly push?: PushService,
   ) {}
 
   /** Conversa nova: nasce com a IA se houver agente padrão ativo para o canal. */
@@ -164,6 +166,12 @@ export class AtendimentoService {
       return this.gravar(tx, tenantId, conversationId, { atendimento: 'humano', assigneeId, handoffMotivo: motivo.slice(0, 300), handoffAt: new Date() }, ator, 'conversa.transferida');
     });
     this.publicar(tenantId, estado);
+    // A IA/sistema passou para a equipe: avisa no celular (quem transferiu à mão já sabe).
+    if (ator.tipo !== 'humano' && this.push) {
+      void this.prisma.withTenant(tenantId, (tx) => tx.conversation.findUnique({ where: { id: conversationId }, select: { nome: true, contact: { select: { nome: true } } } }))
+        .then((c) => this.push!.enviar(tenantId, null, { titulo: `Atender: ${c?.contact?.nome || c?.nome || 'contato'}`, corpo: `A IA passou a conversa para a equipe — ${motivo}`.slice(0, 160), url: `/m/conversas/${conversationId}`, tag: `conv-${conversationId}` }))
+        .catch((e: Error) => this.log.warn(`aviso de transferência falhou: ${e.message}`));
+    }
     return estado;
   }
 

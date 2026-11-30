@@ -160,7 +160,7 @@ describe('OpenWaEventosService', () => {
   it('mensagem do contato → receiveInbound com id estável do WhatsApp', async () => {
     const m = montar();
     await m.svc.processar(TENANT, e('mensagem', { id: 'wa1', numero: '5518991234567', deMim: false, nomeContato: 'Ana', texto: 'oi', tipo: 'texto' }));
-    expect(m.mensagens.receiveInbound).toHaveBeenCalledWith({ tenantId: TENANT, fromNumber: '5518991234567', fromName: 'Ana', text: 'oi', providerMessageId: 'openwa:wa1' });
+    expect(m.mensagens.receiveInbound).toHaveBeenCalledWith({ tenantId: TENANT, fromNumber: '5518991234567', fromName: 'Ana', text: 'oi', providerMessageId: 'openwa:wa1', salvoNoCelular: false });
   });
   it('mensagem digitada no celular (deMim) → humano, sem acionar IA', async () => {
     const m = montar();

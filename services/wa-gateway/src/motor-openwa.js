@@ -16,6 +16,10 @@ import { normalizarNumero, agoraSeg } from './util.js';
 
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 const MIDIA_INLINE_MAX = 2 * 1024 * 1024;
+/** Mensagem "ao vivo" mais velha que isso é histórico (não dispara nada no KHUB). */
+export const MENSAGEM_VIVA_MAX_SEG = 10 * 60;
+/** Tipos com conteúdo de verdade (o resto só passa se tiver texto). */
+const TIPOS_CONTEUDO = new Set(['text', 'image', 'video', 'audio', 'voice', 'document', 'sticker']);
 
 function erroHttp(status, erro, mensagem) {
   const e = new Error(mensagem || erro);
@@ -540,6 +544,20 @@ export class MotorOpenWA {
 
   async _mensagem(c, m) {
     if (!m?.id || m.type === 'revoked') return;
+    // ANTI-SPAM: logo após conectar, o WhatsApp pode entregar mensagens antigas
+    // como "novas". Como evento ao vivo elas criariam contatos e disparariam
+    // boas-vindas/IA para gente antiga. Mais de 10 min = histórico (vem pelo backup).
+    const ts = Number(m.timestamp) || 0;
+    if (ts && ts < Math.floor(Date.now() / 1000) - MENSAGEM_VIVA_MAX_SEG) {
+      this.antigasIgnoradas = (this.antigasIgnoradas || 0) + 1;
+      if (this.antigasIgnoradas % 50 === 1) log.info('mensagens_antigas_ignoradas', { sessionId: c.id, total: this.antigasIgnoradas });
+      return;
+    }
+    // ANTI-SPAM: só mensagem de verdade vira evento. Status, chamada, aviso de
+    // segurança, sincronização, reação etc. chegavam como "[outro]" e cada
+    // contato desconhecido virava "novo lead" com boas-vindas (29/11).
+    if (String(m.id).includes('status@broadcast') || String(m.chatId || '').includes('broadcast')) return;
+    if (!TIPOS_CONTEUDO.has(m.type) && !(typeof m.body === 'string' && m.body.trim())) return;
     let lid = null;
     if (String(m.chatId || '').endsWith('@lid') && !m.senderPhone) lid = await this._numeroDoLid(c, m.chatId);
     const numero = numeroDaMensagemOpenWa(m, lid);
@@ -549,6 +567,8 @@ export class MotorOpenWA {
     }
     if (c.numero && numero === c.numero) return; // conversa consigo mesmo
     const dados = paraMensagemWaOpenWa(m, numero);
+    // Contato salvo na agenda do celular (tem nome salvo): paciente/fornecedor, não lead novo.
+    if (!m.fromMe && m.contact?.name) dados.salvoNoCelular = true;
     const b64 = m.media?.data;
     if (typeof b64 === 'string' && b64.length && !m.media.omitted && Buffer.byteLength(b64) * 0.75 <= MIDIA_INLINE_MAX) {
       dados.midia = { mime: m.media.mimetype || 'application/octet-stream', nome: m.media.filename || undefined, base64: b64 };

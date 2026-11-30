@@ -49,6 +49,10 @@ describe('BUG-029 — "Contato criado" com filtro de origem', () => {
     expect(bate('gatilho.contato_criado', { origem: 'Meta Ads' }, { origem: 'metaads' })).toBe(true);
     expect(bate('gatilho.contato_criado', { origem: 'meta-ads' }, { origem: 'Meta Ads' })).toBe(true);
     expect(bate('gatilho.contato_criado', { origem: 'Indicacao' }, { origem: 'Indicação' })).toBe(true);
+    // quem a equipe chamou pelo celular ou já estava salvo na agenda do celular não é lead entrando
+    expect(bate('gatilho.contato_criado', {}, { origem: 'WhatsApp (equipe)' })).toBe(false);
+    expect(bate('gatilho.contato_criado', {}, { origem: 'WhatsApp (agenda do celular)' })).toBe(false);
+    expect(bate('gatilho.contato_criado', {}, { origem: 'WhatsApp' })).toBe(true);
   });
 
   it('origem diferente não casa; filtro vazio casa qualquer origem', () => {

@@ -103,6 +103,8 @@ export class OpenWaEventosService {
     const waId = texto(d.id, 200);
     if (numero.length < 8 || !waId) return 'ignorado';
     const tipo = texto(d.tipo, 20);
+    // Evento sem conteúdo ("outro" sem texto: status, chamada, aviso de sistema) não é mensagem.
+    if (tipo === 'outro' && !texto(d.texto).trim()) return 'ignorado';
     const corpo = corpoDaMensagem({ texto: texto(d.texto), tipo });
     if (!corpo) return 'ignorado';
     const providerMessageId = `openwa:${waId}`;
@@ -115,7 +117,7 @@ export class OpenWaEventosService {
       await this.mensagens.receberHumano({ tenantId, numeroContato: numero, texto: corpo, providerMessageId });
       return 'entrada';
     }
-    const r = await this.mensagens.receiveInbound({ tenantId, fromNumber: numero, fromName: texto(d.nomeContato, 120) || undefined, text: corpo, providerMessageId });
+    const r = await this.mensagens.receiveInbound({ tenantId, fromNumber: numero, fromName: texto(d.nomeContato, 120) || undefined, text: corpo, providerMessageId, salvoNoCelular: d.salvoNoCelular === true });
     if ('conversationId' in r && r.conversationId) {
       const midiaBruta = d.midia && typeof d.midia === 'object' ? (d.midia as Record<string, unknown>) : null;
       const midia: MidiaEntrada | null = midiaBruta && TIPOS_MIDIA.includes(tipo as TipoEntrada) && typeof midiaBruta.base64 === 'string'
