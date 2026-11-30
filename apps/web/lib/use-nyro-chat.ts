@@ -62,7 +62,7 @@ export function useNyroChat(ativo = true) {
     for (const f of Array.from(arquivos)) {
       const ext = (f.name.split('.').pop() ?? '').toLowerCase();
       if (!ANEXO_EXTENSOES.includes(ext)) { setErro(`"${f.name}": formato não suportado. Aceito: ${ANEXO_EXTENSOES.join(', ')}.`); continue; }
-      if (f.size > ANEXO_MAX_BYTES) { setErro(`"${f.name}" passa de 10 MB.`); continue; }
+      if (f.size > ANEXO_MAX_BYTES) { setErro(`"${f.name}" passa de 15 MB.`); continue; }
       try { novos.push({ nome: f.name, base64: await lerBase64(f) }); } catch { setErro(`Não consegui abrir "${f.name}".`); }
     }
     setAnexos((a) => {

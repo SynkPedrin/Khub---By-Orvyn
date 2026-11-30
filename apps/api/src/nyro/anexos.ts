@@ -11,7 +11,8 @@ import { ErroExtracao, extrairDocx, extrairPdf, limparTexto } from '../agents/kn
  */
 
 export const MAX_ANEXOS = 3;
-export const MAX_BYTES_ANEXO = 10 * 1024 * 1024;
+/** 15 MB binários ≈ 20 MB de base64 — dentro do parser de upload (22 MB). Acima disso, só com storage direto. */
+export const MAX_BYTES_ANEXO = 15 * 1024 * 1024;
 /** Teto de texto por anexo e por mensagem: arquivo grande vira custo e estoura o contexto. */
 export const MAX_CHARS_ANEXO = 30_000;
 export const MAX_CHARS_TOTAL = 60_000;
@@ -70,7 +71,7 @@ export async function lerAnexo(entrada: AnexoEntrada): Promise<AnexoLido> {
   const ext = extensao(nome);
   const buf = Buffer.from(entrada.base64, 'base64');
   if (!buf.length) throw new BadRequestException(`"${nome}" está vazio`);
-  if (buf.length > MAX_BYTES_ANEXO) throw new BadRequestException(`"${nome}" passa de 10 MB`);
+  if (buf.length > MAX_BYTES_ANEXO) throw new BadRequestException(`"${nome}" passa de 15 MB`);
 
   let texto: string;
   try {

@@ -18,7 +18,7 @@ export interface StatusNyro { configurada: boolean; missing: string[]; capacidad
 /** Arquivo que a NICO lê (extração no servidor). Mantenha em sincronia com `nyro/anexos.ts` da API. */
 export interface AnexoEnvio { nome: string; base64: string }
 export const ANEXO_EXTENSOES = ['pdf', 'docx', 'pptx', 'md', 'txt', 'csv', 'json', 'py', 'js', 'ts', 'tsx', 'html', 'xml', 'yml', 'yaml', 'sql', 'log'];
-export const ANEXO_MAX_BYTES = 10 * 1024 * 1024;
+export const ANEXO_MAX_BYTES = 15 * 1024 * 1024;
 export const ANEXO_MAX_QTD = 3;
 
 export interface PassoNyro { tipo: 'roteou' | 'tool' | 'aprovacao' | 'texto' | 'erro'; rotulo: string; detalhe?: string }

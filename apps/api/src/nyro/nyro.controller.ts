@@ -21,7 +21,7 @@ const MENSAGEM_PROVEDOR: Record<ErroProvedorIA['causa'], string> = {
 };
 class AnexoDto {
   @IsString() @MinLength(1) @MaxLength(160) nome!: string;
-  /** Arquivo em base64 (até 10 MB binários ≈ 14 MB de texto). */
+  /** Arquivo em base64 (até 15 MB binários ≈ 20 MB de texto — teto do parser de upload). */
   @IsString() @MinLength(1) @MaxLength(14_500_000) base64!: string;
 }
 class ChatDto {
