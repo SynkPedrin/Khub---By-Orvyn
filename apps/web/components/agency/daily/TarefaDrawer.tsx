@@ -17,6 +17,7 @@ import {
   TIPO_ORDEM,
   codigo,
   daily,
+  rotuloDia,
   ehConteudo,
   prazoDoDia,
   ymd,
@@ -24,7 +25,7 @@ import {
   type TarefaDetalhe,
 } from '@/lib/agency-daily';
 import { useDaily } from './DailyContext';
-import { Concluir, Pessoa, Ponto, Prazo } from './pecas';
+import { Concluir, Pessoa, Ponto, Prazo, StatusPill } from './pecas';
 
 const paraLocal = (iso: string | null) => {
   if (!iso) return '';
@@ -179,15 +180,7 @@ export function TarefaDrawer({ id, onClose }: { id: string | null; onClose: () =
           </dl>
 
           <Bloco titulo="Descrição">
-            <TextoEditavel
-              key={`d-${t.id}`}
-              valor={t.descricao ?? ''}
-              disabled={!pode}
-              rows={4}
-              max={20000}
-              placeholder="Contexto, links do briefing, o que precisa ser entregue…"
-              onSalvar={(descricao) => salvar({ descricao: descricao || null })}
-            />
+            <BlocoDescricao t={t} pode={pode} salvar={salvar} />
           </Bloco>
 
           {ehConteudo(t.tipo) && <SecaoConteudo t={t} pode={pode} salvar={salvar} />}
@@ -212,11 +205,18 @@ export function TarefaDrawer({ id, onClose }: { id: string | null; onClose: () =
                           recarregar();
                         }}
                       />
-                      <button type="button" onClick={() => abrirTarefa(f.id)} className={cx('min-w-0 flex-1 truncate text-left text-sm hover:text-brand', f.status === 'concluida' && 'text-faint line-through')}>
-                        {f.titulo}
+                      <button type="button" onClick={() => abrirTarefa(f.id)} className={cx('min-w-0 flex-1 text-left hover:text-brand', f.status === 'concluida' && 'text-faint line-through')}>
+                        <span className="block truncate text-sm font-medium">{f.titulo}</span>
+                        {f.conteudo && (f.conteudo.publicarEm || f.conteudo.plataformas.length > 0) && (
+                          <span className="mt-0.5 flex items-center gap-2 text-[11px] text-faint">
+                            {f.conteudo.publicarEm && <span>publica {rotuloDia(f.conteudo.publicarEm)}</span>}
+                            {f.conteudo.plataformas.map((p) => <span key={p} className="rounded bg-surface2 px-1">{PLATAFORMA[p]?.label ?? p}</span>)}
+                          </span>
+                        )}
                       </button>
+                      <StatusPill status={f.status} />
                       <Prazo tarefa={f} compacto />
-                      <Pessoa pessoa={f.responsavel} tamanho={20} />
+                      <Pessoa pessoa={f.responsavel} tamanho={20} comNome />
                     </li>
                   ))}
                 </ul>
@@ -304,6 +304,50 @@ function TituloEditavel({ valor, disabled, onSalvar }: { valor: string; disabled
   );
 }
 
+/**
+ * Briefing formatado (estilo doc do ClickUp): linhas "🎯 TÍTULO" viram
+ * seções com título em destaque; o resto vira parágrafo. Edição sob demanda
+ * (botão lápis), para a leitura ficar limpa para Matheus/Sofia.
+ */
+const CABECALHO_SECAO = /^([\p{Extended_Pictographic}\uFE0F]*\s*)([A-ZÀ-Ú][A-ZÀ-Ú0-9 \u00b7\u2014\/()]+)$/u;
+
+function SecoesDoBriefing(texto: string): { titulo: string | null; corpo: string[] }[] {
+  const secoes: { titulo: string | null; corpo: string[] }[] = [];
+  for (const linha of texto.split('\n')) {
+    const m = linha.trim().match(CABECALHO_SECAO);
+    if (m && m[2].trim().length >= 3) {
+      secoes.push({ titulo: `${m[1].trim()} ${m[2].trim()}`.trim(), corpo: [] });
+    } else if (linha.trim() === '—') {
+      secoes.push({ titulo: null, corpo: ['___divisor___'] });
+    } else if (secoes.length) {
+      secoes[secoes.length - 1].corpo.push(linha);
+    } else {
+      secoes.push({ titulo: null, corpo: [linha] });
+    }
+  }
+  return secoes;
+}
+
+export function BriefingFormatado({ texto }: { texto: string }) {
+  const secoes = SecoesDoBriefing(texto);
+  const formatado = secoes.some((x) => x.titulo);
+  if (!formatado) return <p className="whitespace-pre-wrap text-sm leading-relaxed text-fg">{texto}</p>;
+  return (
+    <div className="space-y-4">
+      {secoes.map((sec, i) => (
+        <div key={i}>
+          {sec.titulo && <p className="mb-1 text-[13px] font-bold tracking-wide text-fg">{sec.titulo}</p>}
+          {sec.corpo.join('\n').trim() === '___divisor___' ? (
+            <hr className="border-line" />
+          ) : (
+            <p className="whitespace-pre-wrap text-sm leading-relaxed text-muted">{sec.corpo.join('\n').trim()}</p>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function TextoEditavel({ valor, disabled, rows, max, placeholder, onSalvar }: { valor: string; disabled: boolean; rows: number; max: number; placeholder: string; onSalvar: (v: string) => void }) {
   const [v, setV] = useState(valor);
   return (
@@ -317,6 +361,40 @@ function TextoEditavel({ valor, disabled, rows, max, placeholder, onSalvar }: { 
       onChange={(e) => setV(e.target.value)}
       onBlur={() => v.trim() !== valor.trim() && onSalvar(v.trim())}
     />
+  );
+}
+
+function BlocoDescricao({ t, pode, salvar }: { t: TarefaDetalhe; pode: boolean; salvar: (p: PatchTarefa) => Promise<void> }) {
+  const [editando, setEditando] = useState(false);
+  const texto = t.descricao ?? '';
+  if (!editando && texto.trim()) {
+    return (
+      <div className="group relative">
+        <BriefingFormatado texto={texto} />
+        {pode && (
+          <button type="button" onClick={() => setEditando(true)} aria-label="Editar descrição"
+            className="absolute -top-1 right-0 rounded-lg border border-line bg-surface p-1.5 text-muted opacity-0 transition group-hover:opacity-100 hover:text-brand">
+            <Icon name="edit" size={13} />
+          </button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div>
+      <TextoEditavel
+        key={`d-${t.id}`}
+        valor={texto}
+        disabled={!pode}
+        rows={10}
+        max={20000}
+        placeholder="Contexto, links do briefing, o que precisa ser entregue…"
+        onSalvar={async (descricao) => { await salvar({ descricao: descricao || null }); setEditando(false); }}
+      />
+      {texto.trim() && pode && (
+        <button type="button" onClick={() => setEditando(false)} className="mt-1.5 text-xs font-medium text-muted hover:text-brand">Ver formatado</button>
+      )}
+    </div>
   );
 }
 
