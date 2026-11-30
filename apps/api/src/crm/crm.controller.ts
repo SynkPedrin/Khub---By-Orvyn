@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Headers, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Headers, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { IsArray, IsIn, IsNumber, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ArrayMaxSize, IsBoolean } from 'class-validator';
 import { CrmService } from './crm.service';
 import { MessagesService } from './messaging/messages.service';
@@ -189,6 +189,13 @@ export class CrmController {
   @Get('conversations')
   conversations(@TenantId() tenantId: string, @Query() query: Record<string, unknown>) {
     return this.conversas.listar(tenantId, filtroConversasDaQuery(query));
+  }
+
+  @Get('conversations/:id')
+  async conversation(@TenantId() tenantId: string, @Param('id', ParseUUIDPipe) id: string) {
+    const c = await this.conversas.obter(tenantId, id);
+    if (!c) throw new NotFoundException('conversa não encontrada');
+    return c;
   }
 
   @Get('conversations/:id/messages')

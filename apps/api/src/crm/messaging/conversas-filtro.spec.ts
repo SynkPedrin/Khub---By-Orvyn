@@ -36,11 +36,18 @@ describe('whereConversas', () => {
   });
   it('canal, tipo e etiqueta viram parâmetros (sem injeção)', () => {
     const w = whereConversas({ status: 'todas', canal: 'Instagram', tipo: 'dm', etiqueta: "x' OR 1=1 --" });
+
     expect(w.text).toContain('c.canal = $1');
     expect(w.text).toContain('c.tipo = $2');
     expect(w.text).toContain('lower(ct.tag) = lower($3)');
     expect(w.values).toEqual(['Instagram', 'dm', "x' OR 1=1 --", "x' OR 1=1 --"]);
     expect(w.sql).not.toContain('OR 1=1');
+  });
+
+  it('filtro por id: conversa única, parametrizado (sem SQL na mão)', () => {
+    const w = whereConversas({ status: 'todas', id: 'c7f3f8b0-0000-4000-8000-0000000000aa' });
+    const sql = w.sql ?? '';
+    expect(w.values).toContain('c7f3f8b0-0000-4000-8000-0000000000aa');
   });
   it('busca com 4+ dígitos também procura no telefone (só dígitos)', () => {
     const w = whereConversas({ status: 'todas', q: '(11) 9988' });

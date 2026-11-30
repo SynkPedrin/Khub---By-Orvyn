@@ -44,6 +44,9 @@ function AgendaMobile() {
   const [lista, setLista] = useState<Compromisso[] | null>(null);
   const [aberto, setAberto] = useState<Compromisso | null>(null);
   const [novo, setNovo] = useState(false);
+  // Vindo da conversa: /m/agenda?novo=1&contato=<id>&nome=<nome> — abre a
+  // folha de novo compromisso já ligada ao contato.
+  const [contatoPre, setContatoPre] = useState<{ id: string; nome: string } | null>(null);
   const [remarcar, setRemarcar] = useState(false);
   const [form, setForm] = useState({ titulo: '', dia: hoje, hora: '09:00', duracao: 60, notas: '' });
   const [ocupado, setOcupado] = useState(false);
@@ -57,6 +60,15 @@ function AgendaMobile() {
   }, [domingo]);
   useEffect(() => { setLista(null); carregar(); }, [carregar]);
   useAtualizarAoVoltar(carregar);
+  useEffect(() => {
+    if (params.get('novo') !== '1') return;
+    const contato = params.get('contato');
+    const nome = params.get('nome') ?? '';
+    if (contato && nome) setContatoPre({ id: contato, nome });
+    setForm((f) => ({ ...f, titulo: nome || f.titulo }));
+    setNovo(true);
+    router.replace('/m/agenda', { scroll: false });
+  }, [params, router]);
 
   // Link da tela inicial: abre direto o compromisso.
   useEffect(() => {
@@ -91,7 +103,7 @@ function AgendaMobile() {
     try {
       const inicio = isoLocal(form.dia, form.hora);
       const fim = new Date(new Date(inicio).getTime() + form.duracao * 60000).toISOString();
-      await agenda.criar({ titulo: form.titulo.trim(), inicio, fim, ...(form.notas.trim() ? { notas: form.notas.trim() } : {}) });
+      await agenda.criar({ titulo: form.titulo.trim(), inicio, fim, ...(form.notas.trim() ? { notas: form.notas.trim() } : {}), ...(contatoPre ? { contactId: contatoPre.id } : {}) });
       vibrar();
       setNovo(false);
       setDia(form.dia);
@@ -202,7 +214,7 @@ function AgendaMobile() {
         <Icon name="plus" size={26} />
       </button>
 
-      <Folha aberta={novo} onFechar={() => setNovo(false)} titulo="Novo compromisso">
+      <Folha aberta={novo} onFechar={() => { setNovo(false); setContatoPre(null); }} titulo={contatoPre ? `Agendar: ${contatoPre.nome}` : 'Novo compromisso'}>
         <div className="space-y-3">
           <input value={form.titulo} onChange={(e) => setForm({ ...form, titulo: e.target.value })} maxLength={200} placeholder="Ex.: Consulta — Maria Silva" className="input h-12 w-full rounded-2xl text-[15px]" />
           <div className="grid grid-cols-2 gap-2">

@@ -210,6 +210,8 @@ export const crm = {
   // ---- Inbox ----
   /** Lista filtrada no servidor (canal, status, etiqueta, tipo, busca) — ver lib/conversas-filtro. */
   conversations: (qs = '') => req<Conversa[]>(`conversations${qs ? `?${qs}` : ''}`),
+  /** Uma conversa só (tela de conversa do app não baixa a lista inteira). */
+  conversa: (id: string) => req<Conversa>(`conversations/${id}`),
   atendentes: () => req<Atendente[]>('atendentes'),
   mudarAtendimento: (id: string, body: { acao: 'assumir' | 'devolver_ia' | 'atribuir'; agentId?: string; assigneeId?: string }) =>
     req<EstadoAtendimento>(`conversations/${id}/atendimento`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),

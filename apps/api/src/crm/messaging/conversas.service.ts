@@ -32,6 +32,11 @@ export class ConversasService {
     private readonly eventos: DomainEventsService,
   ) {}
 
+  /** Uma conversa pelo id (null = não existe). Mesmo formato da lista. */
+  async obter(tenantId: string, id: string) {
+    return (await this.listar(tenantId, { status: 'todas', id }))[0] ?? null;
+  }
+
   async listar(tenantId: string, f: FiltroConversas) {
     return this.prisma.withTenant(tenantId, async (tx) => {
       const ids = await tx.$queryRaw<{ id: string }[]>`

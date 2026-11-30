@@ -1,6 +1,6 @@
 'use client';
 
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { cx } from '@/components/ui';
@@ -14,6 +14,7 @@ const STATUS_ENVIO: Record<string, string> = { failed: 'não enviada', canal_des
 /** Uma conversa no celular: ler, responder, assumir da IA ou devolver para ela. */
 export default function ConversaMobile() {
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
   const vibrar = useVibrar();
   const [conv, setConv] = useState<Conversa | null>(null);
   const [msgs, setMsgs] = useState<MensagemConversa[] | null>(null);
@@ -25,8 +26,9 @@ export default function ConversaMobile() {
 
   const carregar = useCallback(async () => {
     try {
-      const [lista, m] = await Promise.all([crm.conversations('canal=WhatsApp&limit=300'), crm.mensagens(id)]);
-      setConv(lista.find((c) => c.id === id) ?? null);
+      // Conversa única (não a lista de 300): a tela abre e atualiza leve.
+      const [c, m] = await Promise.all([crm.conversa(id), crm.mensagens(id)]);
+      setConv(c);
       setMsgs(m.mensagens);
     } catch {
       setErro('Não consegui carregar a conversa.');
@@ -52,13 +54,19 @@ export default function ConversaMobile() {
     if (!t || enviando) return;
     setEnviando(true);
     setErro('');
+    setTexto('');
+    // Otimista: a mensagem aparece na hora como "enviando…"; a próxima
+    // atualização a substitui pela gravada.
+    const provisoria = { id: `tmp-${Date.now()}`, de: 'humano', texto: t, hora: null, status: 'pending', criadaEm: new Date().toISOString() };
+    setMsgs((m) => [...(m ?? []), provisoria]);
     try {
       const r = await crm.sendMessage(id, t);
       if (r.status !== 'sent' && r.status !== 'pending') setErro(`Mensagem não saiu: ${STATUS_ENVIO[r.status] ?? r.status}.`);
-      setTexto('');
       vibrar();
       await carregar();
     } catch {
+      setMsgs((m) => (m ?? []).filter((x) => x.id !== provisoria.id));
+      setTexto(t);
       setErro('Não consegui enviar. Tente de novo.');
     } finally {
       setEnviando(false);
@@ -81,6 +89,18 @@ export default function ConversaMobile() {
       <Cabecalho
         titulo={conv?.nome ?? 'Conversa'}
         voltar="/m/conversas"
+        acao={
+          conv?.contato?.id ? (
+            <button
+              type="button"
+              onClick={() => router.push(`/m/agenda?novo=1&contato=${conv.contato!.id}&nome=${encodeURIComponent(conv.nome)}`)}
+              aria-label="Agendar para este contato"
+              className="grid h-10 w-10 place-items-center rounded-full bg-brand text-on-brand"
+            >
+              <Icon name="calendar" size={18} />
+            </button>
+          ) : undefined
+        }
         sub={
           <span className="flex flex-wrap items-center gap-2">
             {conv?.contato?.telefone && <span>{conv.contato.telefone}</span>}

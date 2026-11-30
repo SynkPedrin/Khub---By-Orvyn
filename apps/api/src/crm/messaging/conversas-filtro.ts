@@ -31,6 +31,8 @@ export interface FiltroConversas {
   etiqueta?: string;
   tipo?: TipoConversa;
   q?: string;
+  /** Uma conversa só (tela de conversa do app — não carrega as 300 da lista). */
+  id?: string;
 }
 
 const um = (v: unknown): string | undefined => {
@@ -91,6 +93,7 @@ export function literalLike(q: string): string {
  */
 export function whereConversas(f: FiltroConversas): Prisma.Sql {
   const partes: Prisma.Sql[] = [condicaoStatus(f.status)];
+  if (f.id) partes.push(Prisma.sql`c.id = ${f.id}::uuid`);
   if (f.canal) partes.push(Prisma.sql`c.canal = ${f.canal}`);
   if (f.tipo) partes.push(Prisma.sql`c.tipo = ${f.tipo}`);
   if (f.etiqueta) {
