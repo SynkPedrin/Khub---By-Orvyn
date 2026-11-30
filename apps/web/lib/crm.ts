@@ -124,7 +124,7 @@ export interface Conversa {
   atualizadaEm?: string;
   /** ISO da última mensagem: é o que a lista mostra (ver lib/hora-conversa.ts). */
   ultimaMensagemEm?: string | null;
-  contato?: { id: string; telefone: string | null; email: string | null; fotoUrl?: string | null; empresa?: string | null; temFoto?: boolean } | null;
+  contato?: { id: string; telefone: string | null; email: string | null; fotoUrl?: string | null; empresa?: string | null; temFoto?: boolean; lead?: { fonte: string; rotulo: string; campanha: string | null } | null } | null;
   mensagens: { id: string; de: string; texto: string; hora: string | null; agentId?: string | null }[];
   /** Conversas omnichannel (db/063): DM ou comentário, aberta/resolvida e etiquetas do contato. */
   tipo?: 'dm' | 'comentario';

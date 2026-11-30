@@ -59,6 +59,7 @@ export function useAtualizarAoVoltar(fn: () => void, ms = 45_000) {
 
 const ABAS: { href: string; label: string; icon: IconName }[] = [
   { href: '/m', label: 'Início', icon: 'home' },
+  { href: '/m/conversas', label: 'Conversas', icon: 'chat' },
   { href: '/m/aprovacoes', label: 'Aprovações', icon: 'check2' },
   { href: '/m/agenda', label: 'Agenda', icon: 'calendar' },
   { href: '/m/perfil', label: 'Perfil', icon: 'user' },
