@@ -98,6 +98,17 @@ export class OpenWaHistoricoService {
         : await tx.contact.create({ data: { tenantId, nome, telefone: numero, tag: 'Lead', origem: 'WhatsApp' }, select: { id: true, nome: true, fotoUrl: true, lastInboundAt: true } });
       if (!contato) return null;
 
+      // Contato criado numa importação anterior só com o número: agora que o
+      // WhatsApp entregou o nome, preenche (contato e conversa). Nome que não
+      // é número nunca é sobrescrito — pode ter sido ajustado pela equipe.
+      const nomeEhNumero = /^[+\d()\s-]+$/.test(contato.nome.trim());
+      if (chat.nome?.trim() && nomeEhNumero) {
+        const nomeNovo = chat.nome.trim().slice(0, 120);
+        await tx.contact.update({ where: { id: contato.id }, data: { nome: nomeNovo } });
+        await tx.conversation.updateMany({ where: { contactId: contato.id, nome: contato.nome }, data: { nome: nomeNovo } });
+        contato.nome = nomeNovo;
+      }
+
       const ultima = linhas[linhas.length - 1];
       let conv = await tx.conversation.findFirst({ where: { contactId: contato.id, canal: 'WhatsApp' }, select: { id: true, updatedAt: true } });
       if (!conv) {
