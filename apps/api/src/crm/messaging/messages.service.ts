@@ -361,6 +361,14 @@ export class MessagesService {
         // `origem` = canal da entrada (a conversa abaixo é sempre de WhatsApp). Antes ficava
         // nula e o outbox (db/050, que lê `contacts.origem`) publicava "Manual".
         contact = await tx.contact.create({ data: { tenantId: input.tenantId, nome: input.fromName || input.fromNumber, telefone: input.fromNumber, tag: input.salvoNoCelular ? 'Contato' : 'Lead', origem: input.salvoNoCelular ? ORIGEM_AGENDA_CELULAR : 'WhatsApp', ultimoContatoAt: new Date() } });
+      } else if (input.fromName?.trim() && /^[+\d()\s-]+$/.test(contact.nome.trim())) {
+        // Contato ficou com o número no lugar do nome (importação sem nome): a
+        // pessoa escreveu e o WhatsApp mandou o nome dela — preenche. Nome real
+        // (ajustado pela equipe) nunca é tocado; só a conversa que ainda mostra
+        // o número ganha o nome.
+        const nomeAntigo = contact.nome;
+        contact = await tx.contact.update({ where: { id: contact.id }, data: { nome: input.fromName.trim().slice(0, 120) } });
+        await tx.conversation.updateMany({ where: { contactId: contact.id, nome: nomeAntigo }, data: { nome: contact.nome } });
       }
       // Link rastreado (db/080): só para CONTATO NOVO sem referral — 1 query
       // extra nesse caso, zero para contato existente. O `?.` protege os specs
