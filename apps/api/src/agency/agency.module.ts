@@ -13,6 +13,6 @@ import { AgencyDailyService } from './daily/daily.service';
   imports: [TenantsModule, CrmModule, AuthModule],
   controllers: [AgencyController, AgencyAdminController, AgencyDailyController],
   providers: [AgencyService, AgencyAdminService, AgencyDailyService],
-  exports: [AgencyService],
+  exports: [AgencyService, AgencyDailyService],
 })
 export class AgencyModule {}

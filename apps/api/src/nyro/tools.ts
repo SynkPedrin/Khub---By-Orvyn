@@ -362,7 +362,116 @@ export const TOOLS: Tool[] = [
   ),
 ];
 
-export const TOOLS_POR_NOME = new Map(TOOLS.map((x) => [x.nome, x]));
+/**
+ * Tools do MODO AGÊNCIA (ADR-0060): a NICO dentro da agência, não de um cliente.
+ * Ficam FORA de `TOOLS`: a NICO de um cliente, o catálogo público e o conector
+ * MCP não as recebem. Quem executa é `AgenciaNyro` (via `registrarHandler`),
+ * sempre pelos serviços da agência com o `identityId` de quem pediu — mesma
+ * regra de visibilidade de subcontas e de papel (owner/admin cria cliente).
+ * Cliente e pessoa vão por NOME (a tool resolve; ambíguo = pergunta).
+ */
+const STATUS_TAREFA = ['backlog', 'a_fazer', 'em_andamento', 'em_revisao', 'aguardando_aprovacao', 'concluida'] as const;
+const TIPOS_TAREFA = ['post', 'carrossel', 'reel', 'criativo', 'copy', 'trafego', 'landing_page', 'branding', 'reuniao', 'administrativo', 'outro'] as const;
+const PRIORIDADES_TAREFA = ['baixa', 'normal', 'alta', 'urgente'] as const;
+const DATA_TAREFA = z.string().regex(/^\d{4}-\d{2}-\d{2}(T.*)?$/, 'use AAAA-MM-DD (ou data e hora ISO)');
+
+export const TOOLS_AGENCIA: Tool[] = [
+  t(
+    'agencia_visao_geral',
+    'Painel da agência: todas as subcontas que você vê (contatos, negócios, conversas abertas), tarefas do Daily (atrasadas, para hoje, por status) e aprovações paradas por cliente. Comece por aqui.',
+    z.object({}),
+    'leitura',
+    () => 'ler o painel da agência',
+  ),
+  t(
+    'agencia_ver_cliente',
+    'Detalhe de UMA subconta pelo nome: números da operação, status, se é demo.',
+    z.object({ cliente: z.string().min(2).max(120) }),
+    'leitura',
+    (a) => `abrir a subconta "${a.cliente}"`,
+  ),
+  t(
+    'agencia_equipe',
+    'Quem é da equipe da agência (nome e papel) e quais subcontas existem. Use para saber a quem atribuir tarefa.',
+    z.object({}),
+    'leitura',
+    () => 'ler a equipe da agência',
+  ),
+  t(
+    'agencia_criar_subconta',
+    'Cria uma subconta (cliente novo da agência) com nome e nicho. Só owner/admin da agência. Depois, ofereça iniciar o onboarding dela.',
+    z.object({ nome: z.string().min(2).max(120), nicho: z.string().max(80).optional() }),
+    'escrita',
+    (a) => `criar a subconta "${a.nome}"`,
+  ),
+  t(
+    'agencia_listar_tarefas',
+    'Tarefas do Daily da agência. Filtros: escopo (minhas|todas), cliente (nome, ou "interno" para tarefas da própria agência), responsavel (nome, "eu" ou "nenhum"), status, prazo (atrasadas|hoje|semana|sem), busca no título.',
+    z.object({
+      escopo: z.enum(['minhas', 'todas']).optional(),
+      cliente: z.string().max(120).optional(),
+      responsavel: z.string().max(120).optional(),
+      status: z.array(z.enum(STATUS_TAREFA)).max(6).optional(),
+      prazo: z.enum(['atrasadas', 'hoje', 'semana', 'sem']).optional(),
+      busca: z.string().max(100).optional(),
+      limite: z.number().int().min(1).max(100).optional(),
+    }),
+    'leitura',
+    () => 'ler as tarefas do Daily',
+  ),
+  t(
+    'agencia_criar_tarefa',
+    'Cria tarefa no Daily da agência. cliente e responsavel por NOME (responsavel "eu" = quem pediu). prazo em AAAA-MM-DD. checklist = itens da tarefa. subtarefaDe = id de uma tarefa existente.',
+    z.object({
+      titulo: z.string().min(1).max(200),
+      descricao: z.string().max(20000).optional(),
+      tipo: z.enum(TIPOS_TAREFA).optional(),
+      prioridade: z.enum(PRIORIDADES_TAREFA).optional(),
+      status: z.enum(STATUS_TAREFA).optional(),
+      cliente: z.string().max(120).optional(),
+      responsavel: z.string().max(120).optional(),
+      prazo: DATA_TAREFA.optional(),
+      checklist: z.array(z.string().min(1).max(300)).max(30).optional(),
+      subtarefaDe: z.string().uuid().optional(),
+    }),
+    'escrita',
+    (a) => `criar a tarefa "${a.titulo}"${a.cliente ? ` para ${a.cliente}` : ''}`,
+  ),
+  t(
+    'agencia_atualizar_tarefa',
+    'Muda uma tarefa do Daily (id vem de agencia_listar_tarefas): status, prioridade, prazo (AAAA-MM-DD; "sem" tira o prazo), responsavel por nome ("nenhum" tira), cliente por nome ("interno" = da agência), título, descrição ou arquivar.',
+    z.object({
+      tarefaId: z.string().uuid(),
+      titulo: z.string().min(1).max(200).optional(),
+      descricao: z.string().max(20000).optional(),
+      status: z.enum(STATUS_TAREFA).optional(),
+      prioridade: z.enum(PRIORIDADES_TAREFA).optional(),
+      prazo: z.string().max(40).optional(),
+      responsavel: z.string().max(120).optional(),
+      cliente: z.string().max(120).optional(),
+      arquivar: z.boolean().optional(),
+    }),
+    'escrita',
+    () => 'atualizar a tarefa no Daily',
+  ),
+  t(
+    'agencia_comentar_tarefa',
+    'Comenta numa tarefa do Daily (atualização, combinado, link).',
+    z.object({ tarefaId: z.string().uuid(), texto: z.string().min(1).max(5000) }),
+    'escrita',
+    () => 'comentar na tarefa',
+  ),
+  t(
+    'agencia_aprovacoes',
+    'Aprovações de artes e roteiros por cliente: quantas voltaram com ajuste ou recusa (ação da equipe), quantas estão com o cliente, rascunhos e aprovadas na semana.',
+    z.object({}),
+    'leitura',
+    () => 'ler as aprovações por cliente',
+  ),
+];
+
+/** Catálogo + tools da agência: o executor resolve as duas; os agentes recebem só as delas. */
+export const TOOLS_POR_NOME = new Map([...TOOLS, ...TOOLS_AGENCIA].map((x) => [x.nome, x]));
 
 /** Formato de tool que a API da Anthropic espera. */
 export function paraAnthropic(tools: Tool[]): { name: string; description: string; input_schema: Record<string, unknown> }[] {

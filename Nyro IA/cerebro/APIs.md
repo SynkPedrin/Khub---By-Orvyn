@@ -275,3 +275,7 @@ Autenticado (membro de agência); controller `@SkipAudit` com auditoria manual; 
 - `POST/PATCH/DELETE /v1/aprovacoes…` (criar, editar, arquivos, enviar, apagar): só equipe (403 para o cliente).
 - `PATCH /v1/aprovacoes/:id` → `{ok, alterados, enviada}`; peça enviada ganha linha "✏️ Atualizou …" no histórico, sem aviso.
 - `POST /v1/aprovacoes/:id/enviar` → `{ok, versao, avisados, celulares, semCliente}`; avisa só membros do cliente.
+
+### NICO modo agência ([[Arquitetura|ADR-0060]])
+- `POST /v1/nyro/chat` e `/v1/nyro/chat/stream` aceitam `escopo: 'agencia'` (só membro de agência; senão 403).
+- `GET /v1/nyro/conversas?escopo=agencia` e `GET /v1/nyro/conversas/:id?escopo=agencia`: conversas da agência de quem pergunta (sem o parâmetro, as conversas da agência ficam de fora).

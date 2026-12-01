@@ -93,8 +93,11 @@ async function lerSse(corpo: ReadableStream<Uint8Array>, onEvento: (e: EventoNyr
  * Chat com streaming: passos, plano e texto chegam enquanto a NICO trabalha.
  * Resolve com a resposta final; lança ApiError (incluindo 501 config_required).
  */
-async function chatStream(texto: string, conversationId: string | undefined, anexos: AnexoEnvio[] | undefined, onEvento: (e: EventoNyro) => void, sinal?: AbortSignal): Promise<RespostaNyro> {
-  const corpo = JSON.stringify({ texto, conversationId, ...(anexos?.length ? { anexos } : {}) });
+/** `agencia` = NICO aberta dentro do /agency (tools da agência, conversas separadas — ADR-0060). */
+export type EscopoNyro = 'cliente' | 'agencia';
+
+async function chatStream(texto: string, conversationId: string | undefined, anexos: AnexoEnvio[] | undefined, onEvento: (e: EventoNyro) => void, sinal?: AbortSignal, escopo: EscopoNyro = 'cliente'): Promise<RespostaNyro> {
+  const corpo = JSON.stringify({ texto, conversationId, ...(anexos?.length ? { anexos } : {}), ...(escopo === 'agencia' ? { escopo } : {}) });
   const chamar = () => fetch('/api/v1/nyro/chat/stream', { method: 'POST', headers: { 'content-type': 'application/json' }, body: corpo, signal: sinal });
   let r = await chamar();
   if (r.status === 401) {
@@ -133,8 +136,8 @@ export const nyro = {
   status: () => req<StatusNyro>('status'),
   chat: (texto: string, conversationId?: string, anexos?: AnexoEnvio[]) =>
     req<RespostaNyro>('chat', { method: 'POST', body: JSON.stringify({ texto, conversationId, ...(anexos?.length ? { anexos } : {}) }) }),
-  conversas: () => req<{ id: string; titulo: string | null; updatedAt: string }[]>('conversas'),
-  conversa: (id: string) => req<{ id: string; titulo: string | null; mensagens: MensagemNyro[]; aprovacoes: Aprovacao[] }>(`conversas/${id}`),
+  conversas: (escopo: EscopoNyro = 'cliente') => req<{ id: string; titulo: string | null; updatedAt: string }[]>(escopo === 'agencia' ? 'conversas?escopo=agencia' : 'conversas'),
+  conversa: (id: string, escopo: EscopoNyro = 'cliente') => req<{ id: string; titulo: string | null; mensagens: MensagemNyro[]; aprovacoes: Aprovacao[] }>(`conversas/${id}${escopo === 'agencia' ? '?escopo=agencia' : ''}`),
   decidir: (actionId: string, aprovar: boolean) =>
     req<{ ok: boolean; status: string; erro?: string }>(`acoes/${actionId}`, { method: 'POST', body: JSON.stringify({ aprovar }) }),
   pendentes: () => req<Aprovacao[]>('acoes'),

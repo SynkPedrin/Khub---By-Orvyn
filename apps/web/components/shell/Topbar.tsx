@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../icons';
 import { Avatar, cx } from '../ui';
@@ -65,9 +66,11 @@ export function Topbar() {
 /** Atalho para a NICO (antes: balão flutuante). Só aparece para quem tem o módulo IA. */
 function AskNico() {
   const { user } = useAuth();
-  if (!podeVer(user?.modulos, '/nyro')) return null;
+  // Dentro do /agency a NICO abre no modo agência (ADR-0060): sem sair da visão de agência.
+  const naAgencia = (usePathname() ?? '').startsWith('/agency');
+  if (!naAgencia && !podeVer(user?.modulos, '/nyro')) return null;
   return (
-    <Link href="/nyro" className="btn btn-ai btn-sm" title="Perguntar à NICO">
+    <Link href={naAgencia ? '/agency/nico' : '/nyro'} className="btn btn-ai btn-sm" title={naAgencia ? 'Perguntar à NICO da agência' : 'Perguntar à NICO'}>
       <Icon name="sparkles" size={15} />
       <span className="hidden md:inline">Perguntar à NICO</span>
     </Link>

@@ -25,6 +25,8 @@ export interface ContextoNyro {
   /** Execução por rotina agendada (sem humano na conversa) ou pelo conector MCP (Claude/ChatGPT, ADR-0049). */
   origem?: 'chat' | 'agendamento' | 'mcp';
   agendamentoId?: string | null;
+  /** Modo agência (ADR-0060): NICO aberta dentro do /agency, com as tools da agência. */
+  escopo?: 'cliente' | 'agencia';
 }
 
 export interface ResultadoTool {

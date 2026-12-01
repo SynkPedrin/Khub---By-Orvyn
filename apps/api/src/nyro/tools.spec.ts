@@ -1,4 +1,4 @@
-import { TOOLS, TOOLS_POR_NOME, paraAnthropic, zodParaJsonSchema } from './tools';
+import { TOOLS, TOOLS_AGENCIA, TOOLS_POR_NOME, paraAnthropic, zodParaJsonSchema } from './tools';
 import { AGENTES, PROMPT_ROTEADOR, toolsDoAgente } from './agentes';
 import { z } from 'zod';
 
@@ -130,9 +130,37 @@ describe('Agentes (PRD §5.1 — orquestrador multi-agente)', () => {
 
   it('todo agente tem prompt com as regras de grounding e de não-escrita direta', () => {
     for (const def of Object.values(AGENTES)) {
+      // Modo agência não lê a base de conhecimento (a da subconta-base é de um cliente): o grounding dele é "só por tool".
+      if (def.id === 'agencia') continue;
       expect(def.prompt).toContain('buscar_conhecimento');
       expect(def.prompt).toMatch(/lacuna|tools/i);
     }
+  });
+});
+
+describe('NICO no modo agência (ADR-0060)', () => {
+  const agencia = new Set(TOOLS_AGENCIA.map((t) => t.nome));
+  it('tools da agência ficam fora do catálogo do cliente, do público e do MCP (que derivam de TOOLS)', () => {
+    expect(TOOLS.some((t) => agencia.has(t.nome))).toBe(false);
+    for (const nome of agencia) expect(AGENTES.nico.tools).not.toContain(nome);
+    expect(PROMPT_ROTEADOR).not.toContain('agencia:');
+  });
+  it('o agente da agência só recebe tools da agência + gerais (nada de dado de dentro de um cliente)', () => {
+    const nomes = toolsDoAgente('agencia').map((t) => t.nome);
+    for (const n of agencia) expect(nomes).toContain(n);
+    for (const proibida of ['resumo_do_funil', 'buscar_contatos', 'enviar_mensagem', 'resumo_financeiro', 'buscar_conhecimento', 'lembrar']) expect(nomes).not.toContain(proibida);
+    expect(nomes).toEqual(expect.arrayContaining(['iniciar_onboarding', 'andamento_onboarding', 'guia_do_sistema', 'atualizar_plano']));
+  });
+  it('tools da agência: nada pede aprovação (não deixa pendência na subconta-base) e o prompt manda agir só por tool', () => {
+    for (const t of TOOLS_AGENCIA) {
+      expect(t.nome).toMatch(/^agencia_[a-z_]+$/);
+      expect(t.sensibilidade).not.toBe('sensivel');
+    }
+    expect(AGENTES.agencia.prompt).toMatch(/SOMENTE por tools/);
+  });
+  it('JSON Schema das tools da agência é válido para o provedor', () => {
+    const js = paraAnthropic(TOOLS_AGENCIA);
+    expect(js.find((x) => x.name === 'agencia_criar_tarefa')?.input_schema).toMatchObject({ type: 'object', required: ['titulo'] });
   });
 });
 

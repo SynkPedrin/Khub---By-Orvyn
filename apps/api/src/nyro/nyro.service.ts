@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -9,6 +9,7 @@ import { ToolExecutorService, type ContextoNyro } from './tool-executor.service'
 import { NicoAnalisesService } from './analises.service';
 import { chaveDoNicho, instrucaoDoNicho, validarResposta } from './guardrails';
 import { comporMensagemComAnexos, lerAnexos, type AnexoEntrada } from './anexos';
+import { AgencyService } from '../agency/agency.service';
 
 /** Passo da resposta, como a UI mostra ("Analisando histórico…"). */
 export interface PassoNyro {
@@ -34,6 +35,8 @@ export interface OpcoesConversa {
   origem?: 'chat' | 'agendamento';
   agendamentoId?: string | null;
   titulo?: string;
+  /** `agencia` = NICO dentro do /agency (ADR-0060). */
+  escopo?: 'cliente' | 'agencia';
 }
 export interface RespostaNyro {
   conversationId: string;
@@ -121,7 +124,20 @@ export class NyroService {
     private readonly llm: AnthropicProvider,
     private readonly tools: ToolExecutorService,
     private readonly analises: NicoAnalisesService,
+    @Optional() private readonly agencia?: AgencyService,
   ) {}
+
+  /**
+   * Modo agência: só membro de agência. As conversas ficam na subconta-base da
+   * agência (a primeira ativa), marcadas `contexto.escopo = 'agencia'` e
+   * visíveis só para quem as abriu. Sem subconta ainda, ficam na conta aberta.
+   */
+  async baseAgencia(ctxBase: { tenantId: string; identityId: string }): Promise<{ tenantId: string; identityId: string }> {
+    const membro = await this.agencia?.meuContexto(ctxBase.identityId);
+    if (!membro) throw new ForbiddenException('A NICO da agência é para quem faz parte de uma agência.');
+    const base = await this.agencia!.tenantBase(ctxBase.identityId);
+    return { tenantId: base?.tenantId ?? ctxBase.tenantId, identityId: ctxBase.identityId };
+  }
 
   configurada(): boolean {
     return this.llm.configured();
@@ -147,9 +163,13 @@ export class NyroService {
     const anexos = await lerAnexos(anexosBrutos);
     const mensagemUsuario = comporMensagemComAnexos(texto, anexos);
 
-    const ctx: ContextoNyro = { ...(await this.montarContexto(ctxBase)), origem: opcoes.origem ?? 'chat', agendamentoId: opcoes.agendamentoId ?? null };
+    const agenciaModo = opcoes.escopo === 'agencia';
+    const ctx: ContextoNyro = agenciaModo
+      // Modo agência: sem nicho de cliente (o guardrail de clínica não vale para a operação da agência).
+      ? { ...(await this.baseAgencia(ctxBase)), nicho: null, subespecialidade: null, origem: 'chat', agendamentoId: null, escopo: 'agencia' }
+      : { ...(await this.montarContexto(ctxBase)), origem: opcoes.origem ?? 'chat', agendamentoId: opcoes.agendamentoId ?? null, escopo: 'cliente' };
     const conv = conversationId
-      ? await this.carregarConversa(ctx.tenantId, conversationId)
+      ? await this.carregarConversa(ctx.tenantId, conversationId, ctx.escopo, ctx.identityId)
       : await this.criarConversa(ctx, opcoes.titulo ?? texto);
     emitir({ tipo: 'conversa', conversationId: conv.id });
 
@@ -160,8 +180,11 @@ export class NyroService {
       passos.push(p);
       emitir({ tipo: 'passo', passo: p });
     };
-    const agente = await this.rotear(ctx, texto, registrar);
-    const [historico, memoria] = await Promise.all([this.historico(ctx.tenantId, conv.id), this.memoria(ctx.tenantId, ctx.identityId, conv.id)]);
+    const agente: Agente = agenciaModo ? 'agencia' : await this.rotear(ctx, texto, registrar);
+    if (agenciaModo) registrar({ tipo: 'roteou', rotulo: 'NICO da agência', detalhe: AGENTES.agencia.quando });
+    const [historico, memoriaBruta] = await Promise.all([this.historico(ctx.tenantId, conv.id), this.memoria(ctx.tenantId, ctx.identityId, conv.id)]);
+    // Modo agência não lê os fatos da subconta-base (são DAQUELE cliente); só o resumo desta conversa.
+    const memoria = agenciaModo ? { fatos: '', resumo: memoriaBruta.resumo } : memoriaBruta;
 
     // Guardrail camada 2 valida o texto ANTES de chegar ao usuário. Em nicho regulado
     // não dá para mostrar token a token (sairia sem validar): nele o texto vem inteiro no fim.
@@ -385,17 +408,23 @@ export class NyroService {
 
   // ------------------------------------------------------------ conversas
 
-  async listarConversas(tenantId: string, identityId: string) {
-    return this.prisma.withTenant(tenantId, (tx) =>
-      tx.nyroConversation.findMany({ where: { identityId }, orderBy: { updatedAt: 'desc' }, take: 20, select: { id: true, titulo: true, updatedAt: true } }),
+  /** Conversas de quem pergunta, separadas por modo (as da agência não aparecem dentro do cliente e vice-versa). */
+  async listarConversas(tenantId: string, identityId: string, escopo: 'cliente' | 'agencia' = 'cliente') {
+    const t = escopo === 'agencia' ? (await this.baseAgencia({ tenantId, identityId })).tenantId : tenantId;
+    // Filtro em código (não no JSON do banco): conversa antiga não tem `escopo`, e um NOT
+    // sobre caminho ausente daria NULL e esconderia todo o histórico normal.
+    const linhas = await this.prisma.withTenant(t, (tx) =>
+      tx.nyroConversation.findMany({ where: { identityId }, orderBy: { updatedAt: 'desc' }, take: 80, select: { id: true, titulo: true, updatedAt: true, contexto: true, identityId: true } }),
     );
+    return linhas.filter((c) => this.mesmoEscopo(c, escopo, identityId)).slice(0, 20).map(({ id, titulo, updatedAt }) => ({ id, titulo, updatedAt }));
   }
 
-  async verConversa(tenantId: string, id: string) {
-    const c = await this.prisma.withTenant(tenantId, (tx) =>
+  async verConversa(tenantId: string, id: string, escopo: 'cliente' | 'agencia' = 'cliente', identityId?: string) {
+    const t = escopo === 'agencia' && identityId ? (await this.baseAgencia({ tenantId, identityId })).tenantId : tenantId;
+    const c = await this.prisma.withTenant(t, (tx) =>
       tx.nyroConversation.findUnique({ where: { id }, include: { mensagens: { orderBy: { createdAt: 'asc' } }, acoes: { where: { status: 'pendente' } } } }),
     );
-    if (!c) throw new NotFoundException('conversa inexistente');
+    if (!c || !this.mesmoEscopo(c, escopo, identityId)) throw new NotFoundException('conversa inexistente');
     return {
       id: c.id,
       titulo: c.titulo,
@@ -434,16 +463,23 @@ export class NyroService {
   private async criarConversa(ctx: ContextoNyro, primeiraMensagem: string) {
     return this.prisma.withTenant(ctx.tenantId, (tx) =>
       tx.nyroConversation.create({
-        data: { tenantId: ctx.tenantId, identityId: ctx.identityId, titulo: primeiraMensagem.slice(0, 80) },
+        data: { tenantId: ctx.tenantId, identityId: ctx.identityId, titulo: primeiraMensagem.slice(0, 80), ...(ctx.escopo === 'agencia' ? { contexto: { escopo: 'agencia' } } : {}) },
         select: { id: true },
       }),
     );
   }
 
-  private async carregarConversa(tenantId: string, id: string) {
-    const c = await this.prisma.withTenant(tenantId, (tx) => tx.nyroConversation.findUnique({ where: { id }, select: { id: true } }));
-    if (!c) throw new NotFoundException('conversa inexistente');
-    return c;
+  /** Conversa da agência só abre no modo agência e só para quem a criou; conversa de cliente nunca abre no modo agência. */
+  private mesmoEscopo(c: { contexto: unknown; identityId: string | null }, escopo: 'cliente' | 'agencia' = 'cliente', identityId?: string): boolean {
+    const daAgencia = (c.contexto as { escopo?: string } | null)?.escopo === 'agencia';
+    if (escopo === 'agencia') return daAgencia && !!identityId && c.identityId === identityId;
+    return !daAgencia;
+  }
+
+  private async carregarConversa(tenantId: string, id: string, escopo: 'cliente' | 'agencia' = 'cliente', identityId?: string) {
+    const c = await this.prisma.withTenant(tenantId, (tx) => tx.nyroConversation.findUnique({ where: { id }, select: { id: true, contexto: true, identityId: true } }));
+    if (!c || !this.mesmoEscopo(c, escopo, identityId)) throw new NotFoundException('conversa inexistente');
+    return { id: c.id };
   }
 
   /**
@@ -503,7 +539,8 @@ export class NyroService {
     } catch (e) {
       this.log.warn(`resumo da conversa falhou: ${(e as Error).message}`);
     }
-    if (!autoaprendizado() || pergunta.trim().length < 25) return;
+    // Modo agência não grava fatos: eles iriam para a memória da subconta-base (de um cliente).
+    if (!autoaprendizado() || pergunta.trim().length < 25 || ctx.escopo === 'agencia') return;
     try {
       await this.aprender(ctx, pergunta, resposta);
     } catch (e) {

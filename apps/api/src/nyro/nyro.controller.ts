@@ -1,7 +1,7 @@
-import { Body, Controller, Get, HttpCode, HttpException, Logger, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpException, Logger, Param, ParseUUIDPipe, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { ErroProvedorIA } from '../ai/provider.contract';
 import { NyroService } from './nyro.service';
 import { NicoInsightsService } from './insights.service';
@@ -28,7 +28,10 @@ class ChatDto {
   @IsString() @MinLength(1) @MaxLength(2000) texto!: string;
   @IsOptional() @IsUUID() conversationId?: string;
   @IsOptional() @IsArray() @ArrayMaxSize(MAX_ANEXOS) @ValidateNested({ each: true }) @Type(() => AnexoDto) anexos?: AnexoDto[];
+  /** `agencia` = NICO dentro do /agency, com as tools da agência (ADR-0060). */
+  @IsOptional() @IsIn(['cliente', 'agencia']) escopo?: 'cliente' | 'agencia';
 }
+const escopoDe = (v?: string): 'cliente' | 'agencia' => (v === 'agencia' ? 'agencia' : 'cliente');
 class DecisaoDto {
   @IsBoolean() aprovar!: boolean;
 }
@@ -55,7 +58,7 @@ export class NyroController {
   @Post('chat')
   @HttpCode(200)
   chat(@TenantId() t: string, @CurrentUser() u: AuthUser, @Body() dto: ChatDto) {
-    return this.nyro.conversar({ tenantId: t, identityId: u.identityId }, dto.texto, dto.conversationId, dto.anexos);
+    return this.nyro.conversar({ tenantId: t, identityId: u.identityId }, dto.texto, dto.conversationId, dto.anexos, { escopo: escopoDe(dto.escopo) });
   }
 
   /**
@@ -72,7 +75,7 @@ export class NyroController {
     const enviar = (e: unknown) => { if (aberto) res.write(`data: ${JSON.stringify(e)}\n\n`); };
     const batida = setInterval(() => { if (aberto) res.write(': ping\n\n'); }, 15_000);
     try {
-      await this.nyro.conversar({ tenantId: t, identityId: u.identityId }, dto.texto, dto.conversationId, dto.anexos, { emitir: enviar });
+      await this.nyro.conversar({ tenantId: t, identityId: u.identityId }, dto.texto, dto.conversationId, dto.anexos, { emitir: enviar, escopo: escopoDe(dto.escopo) });
     } catch (e) {
       // 4xx (ex.: anexo inválido) tem mensagem própria; erro do provedor de IA diz a causa de forma útil;
       // o resto não vaza detalhe interno. O detalhe técnico completo vai para o log.
@@ -120,13 +123,13 @@ export class NyroController {
   }
 
   @Get('conversas')
-  conversas(@TenantId() t: string, @CurrentUser() u: AuthUser) {
-    return this.nyro.listarConversas(t, u.identityId);
+  conversas(@TenantId() t: string, @CurrentUser() u: AuthUser, @Query('escopo') escopo?: string) {
+    return this.nyro.listarConversas(t, u.identityId, escopoDe(escopo));
   }
 
   @Get('conversas/:id')
-  conversa(@TenantId() t: string, @Param('id', ParseUUIDPipe) id: string) {
-    return this.nyro.verConversa(t, id);
+  conversa(@TenantId() t: string, @CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Query('escopo') escopo?: string) {
+    return this.nyro.verConversa(t, id, escopoDe(escopo), u.identityId);
   }
 
   /** Human-in-the-loop: a ação sensível só acontece depois deste POST. */

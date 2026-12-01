@@ -9,5 +9,6 @@ import { AprovacoesService } from './aprovacoes.service';
   imports: [RealtimeModule, AgencyModule],
   controllers: [AprovacoesController],
   providers: [AprovacoesService],
+  exports: [AprovacoesService],
 })
 export class AprovacoesModule {}

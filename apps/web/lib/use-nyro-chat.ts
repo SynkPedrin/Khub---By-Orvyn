@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/lib/api-error';
-import { ANEXO_EXTENSOES, ANEXO_MAX_BYTES, ANEXO_MAX_QTD, nyro, type AnexoEnvio, type Aprovacao, type EventoNyro, type PassoNyro, type PlanoNyro, type StatusNyro } from '@/lib/nyro';
+import { ANEXO_EXTENSOES, ANEXO_MAX_BYTES, ANEXO_MAX_QTD, nyro, type AnexoEnvio, type Aprovacao, type EscopoNyro, type EventoNyro, type PassoNyro, type PlanoNyro, type StatusNyro } from '@/lib/nyro';
 
 /** Mensagem do usuário como foi gravada (texto + blocos <anexo>) → o que a tela mostra: texto e chips dos arquivos. */
 export function bolhaDoUsuario(conteudo: string): Bolha {
@@ -40,7 +40,7 @@ export interface Bolha {
  * Lógica do chat da Nyro — compartilhada entre o dock flutuante e a página cheia.
  * Mesma fonte da verdade: gating, passos reais, human-in-the-loop. Zero duplicação.
  */
-export function useNyroChat(ativo = true) {
+export function useNyroChat(ativo = true, escopo: EscopoNyro = 'cliente') {
   const [status, setStatus] = useState<StatusNyro | null>(null);
   const [bolhas, setBolhas] = useState<Bolha[]>([]);
   const [passos, setPassos] = useState<PassoNyro[]>([]);
@@ -93,7 +93,7 @@ export function useNyroChat(ativo = true) {
       else if (e.tipo === 'limpar') setAoVivo('');
     };
     try {
-      const r = await nyro.chatStream(t, conversationId, enviados, aoEvento, abortRef.current.signal);
+      const r = await nyro.chatStream(t, conversationId, enviados, aoEvento, abortRef.current.signal, escopo);
       setConversationId(r.conversationId);
       setBolhas((b) => [...b, { papel: 'assistant', texto: r.texto, agente: r.agente, fontes: r.fontes, guardrail: r.guardrail, aprovacoes: r.aprovacoes, plano: r.plano, relatorioId: r.relatorioId }]);
     } catch (e) {
@@ -107,7 +107,7 @@ export function useNyroChat(ativo = true) {
       setPlano(null);
       abortRef.current = null;
     }
-  }, [texto, pensando, conversationId, anexos]);
+  }, [texto, pensando, conversationId, anexos, escopo]);
 
   const parar = useCallback(() => abortRef.current?.abort(), []);
 
@@ -116,7 +116,7 @@ export function useNyroChat(ativo = true) {
     if (pensando) return;
     setErro('');
     try {
-      const c = await nyro.conversa(id);
+      const c = await nyro.conversa(id, escopo);
       const mensagens: Bolha[] = c.mensagens
         .filter((m) => m.papel !== 'tool')
         .map((m) => (m.papel === 'user' ? bolhaDoUsuario(m.conteudo) : { papel: 'assistant' as const, texto: m.conteudo, agente: m.agente, guardrail: m.guardrail, fontes: m.fontes }));
@@ -131,7 +131,7 @@ export function useNyroChat(ativo = true) {
     } catch {
       setErro('Não consegui abrir essa conversa.');
     }
-  }, [pensando]);
+  }, [pensando, escopo]);
 
   const novaConversa = useCallback(() => {
     if (pensando) return;

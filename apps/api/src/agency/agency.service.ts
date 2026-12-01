@@ -190,6 +190,22 @@ export class AgencyService {
     return { ok: true, clientesRemovidos: r.tenantsRemovidos.length, sessoesRevogadas: r.sessoesRevogadas };
   }
 
+  /**
+   * Subconta onde fica o que é DA AGÊNCIA e não de um cliente (conversas da NICO
+   * no modo agência, ADR-0060): a primeira subconta ativa da agência, estável
+   * para todo mundo da equipe. `null` = não é de agência ou não há subconta.
+   */
+  async tenantBase(identityId: string): Promise<{ agencyId: string; nome: string; tenantId: string } | null> {
+    const membro = await this.membroDe(identityId);
+    if (!membro) return null;
+    const primeira = await this.prisma.agencyClientAccount.findFirst({
+      where: { agencyId: membro.agencyId, status: { not: 'archived' } },
+      orderBy: { createdAt: 'asc' },
+      select: { tenantId: true },
+    });
+    return primeira ? { agencyId: membro.agencyId, nome: membro.agency.name, tenantId: primeira.tenantId } : null;
+  }
+
   async meuContexto(identityId: string) {
     const membro = await this.membroDe(identityId);
     if (!membro) return null;
