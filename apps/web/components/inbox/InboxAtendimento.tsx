@@ -13,10 +13,11 @@ import { useAuth } from '@/lib/auth';
 import { ApiError } from '@/lib/api-error';
 import { useRealtime } from '@/lib/realtime';
 import { Confirm, Drawer, Menu, useToast, type MenuEntry } from '@/components/kit';
-import { corpoDaMidia, inbox, lerBase64, tipoDoArquivo, type ContagensConversas, type ContextoConversa, type ItemThread } from '@/lib/inbox';
+import { corpoDaMidia, inbox, lerBase64, midiaSemArquivo, tipoDoArquivo, type ContagensConversas, type ContextoConversa, type ItemThread } from '@/lib/inbox';
 import { FILTRO_INICIAL, ORDEM_CANAIS, STATUS_LISTA, filtrarBusca, mesmoFiltro, queryDaLista, type FiltroLista } from '@/lib/conversas-filtro';
 import { Composer } from './Composer';
 import { AnexoBolha } from './AnexoBolha';
+import { MidiaFaltando } from './MidiaFaltando';
 import { PainelContexto } from './PainelContexto';
 import { NovaConversaModal } from './NovaConversaModal';
 import { ColunaCanais } from './ColunaCanais';
@@ -962,6 +963,15 @@ export function InboxAtendimento() {
                               <AnexoBolha anexo={m.anexo} claro={minha && !ia && !automacao} />
                               {m.anexo.legenda && <span className="block whitespace-pre-wrap break-words">{m.anexo.legenda}</span>}
                             </>
+                          ) : midiaSemArquivo(m.texto) && sel && !m.local ? (
+                            <MidiaFaltando
+                              conversationId={sel}
+                              messageId={m.id}
+                              rotulo={m.texto}
+                              acao={midiaSemArquivo(m.texto)!.acao}
+                              claro={minha && !ia && !automacao}
+                              onCarregado={(anexo) => setThread((p) => p?.map((x) => (x.id === m.id ? { ...x, anexo } : x)) ?? p)}
+                            />
                           ) : (
                             <CorpoMensagem texto={m.texto} />
                           )}

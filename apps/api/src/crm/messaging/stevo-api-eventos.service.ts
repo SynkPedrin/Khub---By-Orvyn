@@ -131,25 +131,35 @@ export class StevoApiEventosService {
     // Origem do lead: anúncio (clique para WhatsApp) ou contato direto (só se ainda sem origem).
     if (alvo.contato) await this.atribuicao?.registrar(tenantId, alvo.contato.id, toqueDeReferralWhatsApp(referral));
     if (!midia || !alvo.msgId) return;
+    if (await this.guardarAnexo(tenantId, alvo.msgId, midia)) {
+      // A tela recarrega a conversa ao receber a atualização.
+      this.realtime?.publicar(tenantId, 'conversation.updated', { id: conversationId });
+    }
+  }
 
+  /**
+   * Guarda a mídia como anexo da mensagem (storage, ou inline se pequena e sem S3).
+   * `false` = nada guardado (download falhou, ou grande demais sem storage).
+   * Público: o "carregar de novo" do Inbox (open-wa) usa o mesmo caminho.
+   */
+  async guardarAnexo(tenantId: string, msgId: string, midia: MidiaEntrada): Promise<boolean> {
     const bruto = await this.baixar(midia);
-    if (!bruto) return;
+    if (!bruto) return false;
     const mime = midia.mime ?? (midia.tipo === 'figurinha' ? 'image/webp' : 'application/octet-stream');
-    const nome = midia.nome ?? `${midia.tipo}-${alvo.msgId.slice(0, 8)}`;
+    const nome = midia.nome ?? `${midia.tipo}-${msgId.slice(0, 8)}`;
     const base = { tipo: midia.tipo, mime, nome, tamanho: bruto.length, ...(midia.legenda ? { legenda: midia.legenda } : {}) };
     let anexo: Record<string, unknown> | null = null;
     if (this.storage?.configurado()) {
-      const storageKey = `inbox/${tenantId}/${alvo.msgId}`;
+      const storageKey = `inbox/${tenantId}/${msgId}`;
       await this.storage.enviar(storageKey, bruto, mime);
       anexo = { ...base, storageKey };
     } else if (bruto.length <= LIMITE_INLINE) {
       // Sem S3: mídia pequena (figurinha, foto, áudio curto) vai junto da mensagem.
       anexo = { ...base, dataUrl: `data:${mime};base64,${bruto.toString('base64')}` };
     }
-    if (!anexo) return;
-    await this.prisma.withTenant(tenantId, (tx) => tx.message.update({ where: { id: alvo.msgId! }, data: { anexo: anexo as Prisma.InputJsonValue } }));
-    // A tela recarrega a conversa ao receber a atualização.
-    this.realtime?.publicar(tenantId, 'conversation.updated', { id: conversationId });
+    if (!anexo) return false;
+    await this.prisma.withTenant(tenantId, (tx) => tx.message.update({ where: { id: msgId }, data: { anexo: anexo as Prisma.InputJsonValue } }));
+    return true;
   }
 
   /** Mídia por URL https (até 15 MB) ou base64 que veio no evento. */

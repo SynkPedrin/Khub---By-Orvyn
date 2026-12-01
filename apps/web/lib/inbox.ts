@@ -121,6 +121,9 @@ export const inbox = {
   contexto: (conversationId: string) => req<ContextoConversa>(`conversations/${conversationId}/contexto`),
   enviarMidia: (conversationId: string, corpo: { tipo: TipoMidia; mime: string; nome: string; base64: string; legenda?: string }, key: string = crypto.randomUUID()) =>
     req<ResultadoMidia>(`conversations/${conversationId}/midia`, { method: 'POST', headers: { ...json, 'idempotency-key': key }, body: JSON.stringify(corpo) }),
+  /** Mensagem que chegou só com o rótulo ("🎤 Áudio"): busca o arquivo de novo no WhatsApp. */
+  recarregarMidia: (conversationId: string, messageId: string) =>
+    req<{ ok: true }>(`conversations/${conversationId}/mensagens/${messageId}/midia`, { method: 'POST' }),
   criarNota: (conversationId: string, corpo: string, mencoes: string[]) =>
     req<ItemThread>(`conversations/${conversationId}/notas`, { method: 'POST', headers: json, body: JSON.stringify({ corpo, mencoes }) }),
   /** Exclui do KHUB (mensagens, notas e histórico da IA); não mexe no WhatsApp do cliente. Gestor+. */
@@ -334,4 +337,16 @@ export const LIMITE_ARQUIVO: Record<TipoMidia, number> = { imagem: 5 * 1024 * 10
 export function corpoDaMidia(tipo: TipoMidia, nome: string, legenda?: string): string {
   const rotulo = tipo === 'imagem' ? 'Imagem' : tipo === 'audio' ? 'Áudio' : 'Documento';
   return legenda?.trim() ? `📎 ${rotulo}: ${nome}\n${legenda.trim()}` : `📎 ${rotulo}: ${nome}`;
+}
+
+/** Rótulo que a API grava quando a mídia chegou sem arquivo → o que dá para buscar de novo. */
+const MIDIA_DO_ROTULO: Record<string, { tipo: string; acao: string }> = {
+  '🎤 Áudio': { tipo: 'audio', acao: 'Carregar áudio' },
+  '📷 Imagem': { tipo: 'imagem', acao: 'Carregar imagem' },
+  '🖼️ Figurinha': { tipo: 'figurinha', acao: 'Carregar figurinha' },
+  '🎬 Vídeo': { tipo: 'video', acao: 'Carregar vídeo' },
+  '📎 Documento': { tipo: 'documento', acao: 'Carregar documento' },
+};
+export function midiaSemArquivo(texto: string | null | undefined): { tipo: string; acao: string } | null {
+  return MIDIA_DO_ROTULO[(texto ?? '').trim()] ?? null;
 }

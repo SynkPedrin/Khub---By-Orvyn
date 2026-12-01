@@ -53,3 +53,14 @@ describe('gatilhos do composer', () => {
     expect(tokenNoCursor('@ana\nok', 7, '@')).toBeNull();
   });
 });
+
+describe('midiaSemArquivo — mídia que chegou só com o rótulo', () => {
+  it('reconhece os rótulos da API e o texto do botão', async () => {
+    const { midiaSemArquivo } = await import('./inbox');
+    expect(midiaSemArquivo('🎤 Áudio')).toEqual({ tipo: 'audio', acao: 'Carregar áudio' });
+    expect(midiaSemArquivo(' 📷 Imagem ')).toEqual({ tipo: 'imagem', acao: 'Carregar imagem' });
+    expect(midiaSemArquivo('Áudio')).toBeNull();
+    expect(midiaSemArquivo('📍 Localização')).toBeNull();
+    expect(midiaSemArquivo(undefined)).toBeNull();
+  });
+});

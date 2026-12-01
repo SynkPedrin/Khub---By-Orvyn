@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { MotorOpenWA, estadoDoStatus, numeroDaMensagemOpenWa, tipoOpenWa } from '../src/motor-openwa.js';
+import { MotorOpenWA, estadoDoStatus, numeroDaMensagemOpenWa, tipoOpenWa, escolherMidia } from '../src/motor-openwa.js';
 import { assinaturaOpenWaConfere } from '../src/http.js';
 
 const S = 'khub-c5b82d42-cd59-443e-bb3d-c0c8cbdad2a3';
@@ -9,13 +9,18 @@ const AGORA = Math.floor(Date.now() / 1000);
 
 /** OpenWA falso: guarda as chamadas e responde como a API 0.25. */
 function openwaFalso({ status = 'qr_ready', envio } = {}) {
-  const st = { sessoes: [], webhooks: [], chamadas: [], status, chats: [], historico: {} };
+  const st = { sessoes: [], webhooks: [], chamadas: [], status, chats: [], historico: {}, guardadas: {} };
   const resp = (code, j) => ({ ok: code < 300, status: code, text: async () => JSON.stringify(j) });
+  const arquivo = (buf, mime) => ({ ok: true, status: 200, headers: { get: (h) => (h === 'content-type' ? mime : null) }, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length) });
   const fetchImpl = async (url, init) => {
     const u = new URL(url);
     const p = u.pathname;
     const corpo = init.body ? JSON.parse(init.body) : undefined;
-    st.chamadas.push({ m: init.method, p, corpo, chave: init.headers['X-API-Key'] });
+    st.chamadas.push({ m: init.method, p, q: u.search, corpo, chave: init.headers['X-API-Key'] });
+    if (init.method === 'GET' && p.startsWith('/api/sessions/owa-1/messages/') && p.endsWith('/media')) {
+      const g = st.guardadas[decodeURIComponent(p.split('/')[6])];
+      return g ? arquivo(g.buf, g.mime) : resp(404, { message: 'No media stored for this message' });
+    }
     if (init.method === 'GET' && p === '/api/sessions') return resp(200, st.sessoes);
     if (init.method === 'POST' && p === '/api/sessions') {
       const s = { id: 'owa-1', name: corpo.name, status: 'created' };
@@ -198,4 +203,67 @@ test('anti-spam: status, chamada e aviso de sistema sem texto não viram mensage
   const msgs = fila.de('mensagem').map((x) => x.dados);
   assert.deepEqual(msgs.map((x) => x.id), ['ok']);
   assert.equal(msgs[0].salvoNoCelular, true);
+});
+
+test('mídia ao vivo: OpenWA soltou o arquivo (omitted) → gateway busca a cópia guardada antes de publicar', async () => {
+  const { m, fila, st } = motor({ status: 'ready' });
+  await m.iniciar(S, { esperaMs: 100 });
+  st.guardadas['aud1'] = { buf: Buffer.from('OGGOPUS'), mime: 'application/octet-stream' };
+  await m.receberEvento({ sessionId: 'owa-1', event: 'message.received', data: { id: 'aud1', chatId: '5511999998888@c.us', kind: 'individual', body: '', type: 'voice', timestamp: AGORA, fromMe: false, media: { mimetype: 'audio/ogg; codecs=opus', omitted: true, sizeBytes: 3_000_000 } } });
+  const [msg] = fila.de('mensagem').map((x) => x.dados);
+  assert.equal(msg.tipo, 'audio');
+  assert.deepEqual(msg.midia, { mime: 'audio/ogg; codecs=opus', nome: undefined, base64: Buffer.from('OGGOPUS').toString('base64') });
+  assert.ok(st.chamadas.some((c) => c.p === '/api/sessions/owa-1/messages/5511999998888%40c.us/aud1/media'));
+});
+
+test('mídia ao vivo: sem cópia guardada (download do OpenWA falhou) → baixa de novo pelo histórico; sem nada, publica sem arquivo', async () => {
+  const { m, fila, st } = motor({ status: 'ready' });
+  await m.iniciar(S, { esperaMs: 100 });
+  st.historico['5511999998888@c.us'] = [
+    { id: 'txt', type: 'text', body: 'oi', timestamp: AGORA - 5, fromMe: false },
+    { id: 'aud2', type: 'voice', timestamp: AGORA, fromMe: false, media: { mimetype: 'audio/ogg', data: 'QUJD' } },
+  ];
+  await m.receberEvento({ sessionId: 'owa-1', event: 'message.received', data: { id: 'aud2', chatId: '5511999998888@c.us', kind: 'individual', body: '', type: 'voice', timestamp: AGORA, fromMe: false } });
+  await m.receberEvento({ sessionId: 'owa-1', event: 'message.received', data: { id: 'aud3', chatId: '5511999998888@c.us', kind: 'individual', body: '', type: 'voice', timestamp: AGORA + 1, fromMe: false } });
+  const msgs = fila.de('mensagem').map((x) => x.dados);
+  assert.equal(msgs.length, 2, 'a mensagem sai mesmo sem o arquivo');
+  assert.deepEqual(msgs[0].midia, { mime: 'audio/ogg', nome: undefined, base64: 'QUJD' });
+  assert.equal(msgs[1].midia, undefined);
+  const hist = st.chamadas.find((c) => c.p.endsWith('/history'));
+  assert.match(hist.q, /includeMedia=true/);
+  assert.match(hist.q, /limit=5/);
+});
+
+test('mídia ao vivo: arquivo que veio no evento não gera chamada extra; enviada pelo celular não busca', async () => {
+  const { m, fila, st } = motor({ status: 'ready' });
+  await m.iniciar(S, { esperaMs: 100 });
+  const antes = st.chamadas.length;
+  await m.receberEvento({ sessionId: 'owa-1', event: 'message.received', data: { id: 'i1', chatId: '5511999998888@c.us', kind: 'individual', body: '', type: 'image', timestamp: AGORA, fromMe: false, media: { mimetype: 'image/jpeg', data: 'QUJD' } } });
+  await m.receberEvento({ sessionId: 'owa-1', event: 'message.sent', data: { id: 'i2', chatId: '5511999998888@c.us', kind: 'individual', body: '', type: 'voice', timestamp: AGORA, fromMe: true, media: { mimetype: 'audio/ogg', omitted: true } } });
+  assert.equal(st.chamadas.length, antes);
+  assert.equal(fila.de('mensagem')[0].dados.midia.base64, 'QUJD');
+});
+
+test('mídia sob demanda: acha pelo horário (mesmo tipo e lado), devolve mime padrão e 404 quando o WhatsApp não tem mais', async () => {
+  const { m, st } = motor({ status: 'ready' });
+  await m.iniciar(S, { esperaMs: 100 });
+  st.historico['5511999998888@c.us'] = [
+    { id: 'velho', type: 'voice', timestamp: AGORA - 3600, fromMe: false, media: { data: 'VkVMSE8=' } },
+    { id: 'meu', type: 'voice', timestamp: AGORA + 5, fromMe: true, media: { mimetype: 'audio/ogg', data: 'TUVV' } },
+    { id: 'alvo', type: 'voice', timestamp: AGORA + 20, fromMe: false, media: { data: 'QUxWTw==' } },
+    { id: 'foto', type: 'image', timestamp: AGORA, fromMe: false, media: { mimetype: 'image/jpeg', data: 'Rk9UTw==' } },
+  ];
+  const r = await m.midia(S, { numero: '5511999998888', timestamp: AGORA, tipo: 'audio', deMim: false });
+  assert.deepEqual(r, { id: 'alvo', mime: 'audio/ogg', nome: undefined, base64: 'QUxWTw==' });
+  assert.match(st.chamadas.at(-1).q, /limit=60/);
+  await assert.rejects(() => m.midia(S, { numero: '5511999998888', timestamp: AGORA + 86_400, tipo: 'audio', deMim: false }), (e) => e.status === 404 && e.erro === 'midia_indisponivel');
+});
+
+test('escolherMidia: id exato vence; sem id, o mais perto em até 10 min; omitido/URL não serve', () => {
+  const l = [{ id: 'a', type: 'image', timestamp: 100 }, { id: 'b', type: 'voice', timestamp: 130 }, { id: 'c', type: 'text', timestamp: 100 }];
+  assert.equal(escolherMidia(l, { id: 'a', timestamp: 130 }).id, 'a');
+  assert.equal(escolherMidia(l, { timestamp: 125 }).id, 'b');
+  assert.equal(escolherMidia(l, { timestamp: 125, tipo: 'imagem' }).id, 'a');
+  assert.equal(escolherMidia(l, { timestamp: 2000 }), null);
+  assert.equal(escolherMidia(l, { id: 'c' }), null);
 });

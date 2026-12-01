@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { log } from './log.js';
 import { erroIncerto } from './idempotencia.js';
 import { AcumuladorLotes } from './mensagens.js';
-import { normalizarNumero, agoraSeg } from './util.js';
+import { normalizarNumero, agoraSeg, comTimeout } from './util.js';
 
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 const MIDIA_INLINE_MAX = 2 * 1024 * 1024;
@@ -20,6 +20,38 @@ const MIDIA_INLINE_MAX = 2 * 1024 * 1024;
 export const MENSAGEM_VIVA_MAX_SEG = 10 * 60;
 /** Tipos com conteúdo de verdade (o resto só passa se tiver texto). */
 const TIPOS_CONTEUDO = new Set(['text', 'image', 'video', 'audio', 'voice', 'document', 'sticker']);
+/** Tipos que carregam arquivo. */
+const TIPOS_ARQUIVO = new Set(['image', 'video', 'audio', 'voice', 'ptt', 'document', 'sticker']);
+/** Mídia buscada de novo (rota de mídia/histórico do OpenWA): o KHUB guarda até 15 MB. */
+export const MIDIA_RECUPERADA_MAX = 15 * 1024 * 1024;
+/** Quanto a mensagem ao vivo espera pela mídia que não veio no evento. */
+const ESPERA_MIDIA_AO_VIVO_MS = 30_000;
+const MIME_PADRAO = { audio: 'audio/ogg', imagem: 'image/jpeg', figurinha: 'image/webp', video: 'video/mp4', documento: 'application/octet-stream' };
+
+/**
+ * Mensagem do histórico do OpenWA que corresponde à mídia procurada: o id exato; sem ele, a do
+ * mesmo tipo (e mesmo lado da conversa) mais perto do `timestamp`, até 10 min de diferença.
+ */
+export function escolherMidia(lista, { id, timestamp, tipo, deMim } = {}) {
+  const comArquivo = (Array.isArray(lista) ? lista : []).filter((x) => x && TIPOS_ARQUIVO.has(x.type));
+  if (id) {
+    const exato = comArquivo.find((x) => String(x.id) === String(id));
+    if (exato) return exato;
+  }
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return null;
+  let melhor = null;
+  let menor = 10 * 60 + 1;
+  for (const x of comArquivo) {
+    if (tipo && tipoOpenWa(x.type) !== tipo) continue;
+    if (typeof deMim === 'boolean' && !!x.fromMe !== deMim) continue;
+    const d = Math.abs((Number(x.timestamp) || 0) - timestamp);
+    if (d < menor) {
+      menor = d;
+      melhor = x;
+    }
+  }
+  return melhor;
+}
 
 function erroHttp(status, erro, mensagem) {
   const e = new Error(mensagem || erro);
@@ -119,6 +151,57 @@ export class MotorOpenWA {
       throw err;
     }
     return j;
+  }
+
+  /** Bytes de uma rota de arquivo do OpenWA. `null` = 404 (ele não guardou o arquivo). */
+  async _apiArquivo(caminho, timeoutMs = 30_000) {
+    const { url, chave } = this.config.openwa;
+    let res;
+    try {
+      res = await this.fetch(`${url}${caminho}`, { method: 'GET', headers: { 'X-API-Key': chave }, signal: AbortSignal.timeout(timeoutMs) });
+    } catch (e) {
+      throw erroHttp(e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 504 : 502, 'openwa_indisponivel', 'OpenWA não respondeu');
+    }
+    if (res.status === 404) return null;
+    if (!res.ok) throw erroHttp(res.status, `openwa_${res.status}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    return { buf, mime: String(res.headers?.get?.('content-type') || '').split(';')[0].trim() };
+  }
+
+  /**
+   * Mídia que não veio no evento: o OpenWA solta o arquivo quando o download dele falha ou passa
+   * do prazo, ou quando o corpo do webhook passa de 1 MB (WEBHOOK_MAX_PAYLOAD_BYTES). Sem isso o
+   * Inbox mostrava só "🎤 Áudio" (01/12). 1) cópia guardada no OpenWA; 2) baixar de novo do
+   * WhatsApp pelo histórico da conversa (`includeMedia`). `null` = o arquivo não existe mais.
+   */
+  async _recuperarMidia(c, { chatId, id, timestamp, tipo, deMim, limite = 10 }) {
+    const base = `/api/sessions/${c.owaId}/messages/${encodeURIComponent(chatId)}`;
+    if (id) {
+      try {
+        const r = await this._apiArquivo(`${base}/${encodeURIComponent(id)}/media`);
+        if (r && r.buf.length && r.buf.length <= MIDIA_RECUPERADA_MAX) {
+          const mime = r.mime && r.mime !== 'application/octet-stream' ? r.mime : null;
+          return { id: String(id), mime, base64: r.buf.toString('base64') };
+        }
+      } catch (e) {
+        log.warn('midia_guardada_falhou', { sessionId: c.id, erro: e });
+      }
+    }
+    const h = await this._api('GET', `${base}/history?limit=${limite}&includeMedia=true`, undefined, 120_000);
+    const arr = Array.isArray(h) ? h : h?.items || h?.messages || h?.data || [];
+    const alvo = escolherMidia(arr, { id, timestamp, tipo, deMim });
+    const b64 = alvo?.media?.data;
+    if (!alvo || alvo.media.omitted || typeof b64 !== 'string' || !b64 || /^https?:\/\//i.test(b64)) return null;
+    if (Buffer.byteLength(b64, 'base64') > MIDIA_RECUPERADA_MAX) return null;
+    return { id: String(alvo.id), mime: alvo.media.mimetype || null, nome: alvo.media.filename || undefined, base64: b64 };
+  }
+
+  /** Busca sob demanda (Inbox → "Carregar áudio"): mídia de uma mensagem que chegou sem arquivo. */
+  async midia(khubId, { numero, id, timestamp, tipo, deMim }) {
+    const c = this._conectada(khubId);
+    const r = await this._recuperarMidia(c, { chatId: `${numero}@c.us`, id, timestamp, tipo, deMim, limite: 60 });
+    if (!r) throw erroHttp(404, 'midia_indisponivel', 'O WhatsApp não tem mais este arquivo');
+    return { ...r, mime: r.mime || MIME_PADRAO[tipo] || 'application/octet-stream' };
   }
 
   /** Sessão do OpenWA cujo `name` é o sessionId do KHUB. `criar` cria e registra o webhook. */
@@ -572,6 +655,18 @@ export class MotorOpenWA {
     const b64 = m.media?.data;
     if (typeof b64 === 'string' && b64.length && !m.media.omitted && Buffer.byteLength(b64) * 0.75 <= MIDIA_INLINE_MAX) {
       dados.midia = { mime: m.media.mimetype || 'application/octet-stream', nome: m.media.filename || undefined, base64: b64 };
+    } else if (!m.fromMe && TIPOS_ARQUIVO.has(m.type)) {
+      // O arquivo não veio no evento: busca antes de publicar (senão o Inbox mostra só "🎤 Áudio").
+      const r = await comTimeout(
+        // Só o id exato: casar pelo horário poderia anexar o áudio vizinho.
+        this._recuperarMidia(c, { chatId: String(m.chatId), id: String(m.id), limite: 5 }),
+        ESPERA_MIDIA_AO_VIVO_MS,
+      ).catch((e) => {
+        log.warn('midia_recuperar_falhou', { sessionId: c.id, tipo: m.type, erro: e });
+        return null;
+      });
+      if (r) dados.midia = { mime: m.media?.mimetype || r.mime || MIME_PADRAO[dados.tipo] || 'application/octet-stream', nome: m.media?.filename || r.nome || undefined, base64: r.base64 };
+      log.info(r ? 'midia_recuperada' : 'midia_indisponivel', { sessionId: c.id, tipo: m.type, omitida: !!m.media?.omitted });
     }
     this.fila.publicar(c.id, 'mensagem', dados);
   }

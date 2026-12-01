@@ -203,6 +203,19 @@ export function criarServidor({ config, gerenciador, idem, fila, fetchImpl = fet
       if (!Number.isInteger(maxPorChat) || maxPorChat < 1 || maxPorChat > 5000) throw invalida('maxPorChat entre 1 e 5000');
       return responder(res, 202, gerenciador.iniciarHistorico(sessionId, { dias, maxPorChat }));
     }
+    if (m === 'POST' && resto === 'midia') {
+      if (typeof gerenciador.midia !== 'function') return erro(res, 501, 'nao_suportado', 'Este motor não busca mídia de novo');
+      const b = await lerCorpo(req);
+      const numero = normalizarNumero(String(b.numero ?? ''));
+      if (!numero) throw invalida('numero inválido');
+      const id = typeof b.id === 'string' && b.id.trim() ? b.id.trim().slice(0, 200) : undefined;
+      const timestamp = b.timestamp === undefined ? undefined : Number(b.timestamp);
+      if (timestamp !== undefined && (!Number.isInteger(timestamp) || timestamp <= 0)) throw invalida('timestamp inválido');
+      if (!id && !timestamp) throw invalida('id ou timestamp obrigatório');
+      const tipo = ['audio', 'imagem', 'figurinha', 'video', 'documento'].includes(b.tipo) ? b.tipo : undefined;
+      const deMim = typeof b.deMim === 'boolean' ? b.deMim : undefined;
+      return responder(res, 200, await gerenciador.midia(sessionId, { numero, id, timestamp, tipo, deMim }));
+    }
     if (m === 'GET' && partes[2] === 'foto' && partes.length === 4) {
       const numero = normalizarNumero(decodeURIComponent(partes[3]));
       if (!numero) throw invalida('numero inválido');

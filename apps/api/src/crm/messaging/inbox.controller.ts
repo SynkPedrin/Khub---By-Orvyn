@@ -5,6 +5,7 @@ import { SkipAudit } from '../../common/audit.interceptor';
 import { InboxService } from './inbox.service';
 import { ConversasService } from './conversas.service';
 import { SugestoesService } from './sugestoes.service';
+import { OpenWaEventosService } from './openwa/openwa-eventos.service';
 
 class MidiaDto {
   @IsIn(['imagem', 'documento', 'audio']) tipo!: 'imagem' | 'documento' | 'audio';
@@ -55,6 +56,7 @@ export class InboxController {
     private readonly inbox: InboxService,
     private readonly conversas: ConversasService,
     private readonly sugestoes: SugestoesService,
+    private readonly openwa: OpenWaEventosService,
   ) {}
 
   /** Contagens leves da coluna Canais/Status/Etiquetas (+ redes conectadas). */
@@ -111,6 +113,13 @@ export class InboxController {
   midia(@CurrentUser() user: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MidiaDto, @Headers('idempotency-key') key?: string) {
     if (!key || !CHAVE.test(key)) throw new BadRequestException('Idempotency-Key obrigatório (16–128 caracteres)');
     return this.inbox.enviarMidia(user.tenantId, id, dto, key, { tipo: 'humano', identityId: user.identityId });
+  }
+
+  /** Mensagem que chegou só com "🎤 Áudio"/"📷 Imagem": busca o arquivo de novo no WhatsApp (open-wa). */
+  @HttpCode(200)
+  @Post('conversations/:id/mensagens/:msgId/midia')
+  recarregarMidia(@TenantId() tenantId: string, @Param('id', ParseUUIDPipe) id: string, @Param('msgId', ParseUUIDPipe) msgId: string) {
+    return this.openwa.recarregarMidia(tenantId, id, msgId);
   }
 
   /** O serviço audita (`conversa.nota_interna`). */

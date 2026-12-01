@@ -1,12 +1,12 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { RealtimeService } from '../../../realtime/realtime.service';
 import { MessagesService } from '../messages.service';
 import { StevoApiEventosService } from '../stevo-api-eventos.service';
 import { AvatarContatoService } from '../avatar-contato.service';
 import { acharContatoPorTelefone } from '../../telefone';
-import type { MidiaEntrada, TipoEntrada } from '../midia-entrada';
-import { OpenWaProvider, sessaoDoTenant, type EstadoSessaoWa } from './openwa.provider';
+import { ROTULO_MIDIA, type MidiaEntrada, type TipoEntrada } from '../midia-entrada';
+import { GatewayError, OpenWaProvider, sessaoDoTenant, type EstadoSessaoWa } from './openwa.provider';
 import { OpenWaHistoricoService, corpoDaMensagem, type ChatHistorico } from './openwa-historico.service';
 
 /** Evento do gateway já validado (envelope do CONTRATO.md §2). */
@@ -21,6 +21,9 @@ const TIPOS_MIDIA: TipoEntrada[] = ['imagem', 'audio', 'video', 'documento', 'fi
 const STATUS_ENTREGA: Record<string, 'sent' | 'delivered' | 'read'> = { enviado: 'sent', entregue: 'delivered', lido: 'read' };
 const ORDEM: Record<string, number> = { sending: 1, pending: 1, unknown: 1, sent: 2, delivered: 3, read: 4 };
 const STATUS_INTEGRACAO: Record<EstadoSessaoWa, string> = { conectado: 'connected', desconectado: 'disconnected', erro: 'error', iniciando: 'connecting', aguardando_qr: 'connecting' };
+
+/** Rótulo gravado no corpo ("🎤 Áudio"…) → tipo da mídia que dá para buscar de novo. */
+const TIPO_DO_ROTULO = new Map<string, TipoEntrada>(TIPOS_MIDIA.map((t) => [ROTULO_MIDIA[t], t]));
 
 const texto = (v: unknown, max = 4000) => (typeof v === 'string' ? v.slice(0, max) : '');
 const digitos = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v).replace(/\D/g, '') : '');
@@ -158,6 +161,43 @@ export class OpenWaEventosService {
     const resumo = await this.historico.resumo(tenantId);
     this.realtime?.publicar(tenantId, 'whatsapp.estado', { estado: 'conectado', historico: { ...resumo, concluido: ultimo } });
     return 'historico';
+  }
+
+  /**
+   * "Carregar áudio" do Inbox: a mensagem chegou só com o rótulo ("🎤 Áudio") porque o arquivo
+   * não veio do WhatsApp (01/12). Pede ao gateway para buscar de novo — pelo horário e tipo, já
+   * que a mensagem recebida não guarda o id do WhatsApp — e grava como anexo.
+   */
+  async recarregarMidia(tenantId: string, conversationId: string, messageId: string): Promise<{ ok: true }> {
+    const alvo = await this.prisma.withTenant(tenantId, async (tx) => {
+      const msg = await tx.message.findFirst({ where: { id: messageId, conversationId }, select: { id: true, autorTipo: true, corpo: true, anexo: true, createdAt: true } });
+      if (!msg) return null;
+      const conv = await tx.conversation.findUnique({ where: { id: conversationId }, select: { canal: true, contact: { select: { telefone: true } } } });
+      const integ = await tx.integration.findFirst({ where: { provider: 'openwa', status: 'connected' }, select: { id: true } });
+      return { msg, telefone: conv?.contact?.telefone ?? null, canal: conv?.canal ?? null, conectado: !!integ };
+    });
+    if (!alvo) throw new NotFoundException('Mensagem não encontrada.');
+    if (alvo.msg.anexo !== null) return { ok: true };
+    const tipo = TIPO_DO_ROTULO.get(alvo.msg.corpo.trim());
+    const numero = (alvo.telefone ?? '').replace(/\D/g, '');
+    if (!tipo || alvo.canal !== 'WhatsApp' || numero.length < 8) throw new BadRequestException('Esta mensagem não tem arquivo para buscar.');
+    if (!alvo.conectado || !this.stevoEventos) throw new ConflictException('O WhatsApp por QR Code não está conectado. Conecte em Integrações e tente de novo.');
+
+    let r: { mime: string; nome?: string; base64: string };
+    try {
+      r = await this.provider.midia(sessaoDoTenant(tenantId), { numero, timestamp: Math.floor(alvo.msg.createdAt.getTime() / 1000), tipo, deMim: alvo.msg.autorTipo !== 'contato' });
+    } catch (e) {
+      if (e instanceof GatewayError && e.status === 404) throw new NotFoundException('O WhatsApp não tem mais este arquivo (ele pode ter sido apagado do celular).');
+      if (e instanceof GatewayError && e.status === 409) throw new ConflictException('O WhatsApp por QR Code está desconectado. Conecte em Integrações e tente de novo.');
+      this.log.warn(`recarregar mídia falhou: ${(e as Error).message.slice(0, 120)}`);
+      throw new ServiceUnavailableException('Não foi possível falar com o WhatsApp agora. Tente de novo em instantes.');
+    }
+    const midia: MidiaEntrada = { tipo, url: null, base64: r.base64, mime: r.mime || null, nome: r.nome || null, legenda: null };
+    if (!(await this.stevoEventos.guardarAnexo(tenantId, alvo.msg.id, midia))) {
+      throw new BadRequestException('O arquivo é grande demais para guardar sem o armazenamento de arquivos configurado.');
+    }
+    this.realtime?.publicar(tenantId, 'conversation.updated', { id: conversationId });
+    return { ok: true };
   }
 
   /** Foto de perfil: a URL que veio no evento ou, se o contato está sem foto, a do gateway. */

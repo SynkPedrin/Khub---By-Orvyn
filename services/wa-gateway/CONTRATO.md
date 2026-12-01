@@ -25,6 +25,7 @@ Erros: JSON `{ "erro": "<codigo>", "mensagem": "<texto>" }` com 4xx/5xx.
 | `POST /sessions/:sessionId/messages/media` | `{ to, tipo: 'imagem'\|'documento'\|'audio', mime, nome, legenda?, url? , base64?, idempotencyKey }` (exatamente um de `url`/`base64`; base64 sem prefixo `data:`) | `200 { providerId }` |
 | `POST /sessions/:sessionId/historico` | `{ dias?: number (padrão 90, máx 365), maxPorChat?: number (padrão 300, máx 2000) }` | `202 { loteId }` — envia o histórico por webhook (`historico.lote`) |
 | `GET /sessions/:sessionId/foto/:numero` | — | `200 { url: string \| null }` |
+| `POST /sessions/:sessionId/midia` | `{ numero, id?, timestamp?, tipo?, deMim? }` (id ou timestamp) | `200 { id, mime, nome?, base64 }` · `404 midia_indisponivel` · `409` desconectada · `501` motor sem suporte. Busca de novo a mídia de uma mensagem que chegou sem arquivo (cópia guardada no OpenWA; senão, baixa de novo do WhatsApp pelo histórico). Sem `id`: a do mesmo tipo/lado mais perto do `timestamp` (até 10 min). |
 
 `Estado`:
 ```json
@@ -80,7 +81,7 @@ Envelope:
   "texto": "oi",                    // legenda quando for mídia; "" se não houver
   "tipo": "texto" | "imagem" | "audio" | "video" | "documento" | "figurinha" | "outro",
   "timestamp": 1764000000,
-  "midia": { "mime": "image/jpeg", "nome": "foto.jpg", "base64": "..." }  // só se ≤ 2 MB depois de decodificar; senão omitido
+  "midia": { "mime": "image/jpeg", "nome": "foto.jpg", "base64": "..." }  // omitido só se o arquivo não existir mais: se o OpenWA não mandou o arquivo no evento, o gateway busca (cópia guardada → histórico, até 30 s) antes de publicar
 }
 ```
 

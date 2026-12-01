@@ -191,3 +191,50 @@ describe('OpenWaEventosService', () => {
     expect(m.realtime.publicar).toHaveBeenCalledWith(TENANT, 'whatsapp.estado', { estado: 'conectado', historico: { conversas: 1, mensagens: 3, concluido: true } });
   });
 });
+
+describe('OpenWaEventosService.recarregarMidia — "Carregar áudio" do Inbox', () => {
+  const CONV = '22222222-2222-4222-8222-222222222222';
+  const MSG = '33333333-3333-4333-8333-333333333333';
+  const QUANDO = new Date('2026-12-01T19:24:00Z');
+  function montar(o: { corpo?: string; anexo?: unknown; autor?: string; conectado?: boolean; gateway?: () => Promise<unknown>; guarda?: boolean } = {}) {
+    const tx = {
+      message: { findFirst: jest.fn(async () => ({ id: MSG, autorTipo: o.autor ?? 'contato', corpo: o.corpo ?? '🎤 Áudio', anexo: o.anexo ?? null, createdAt: QUANDO })) },
+      conversation: { findUnique: jest.fn(async () => ({ canal: 'WhatsApp', contact: { telefone: '+55 (18) 99123-4567' } })) },
+      integration: { findFirst: jest.fn(async () => (o.conectado === false ? null : { id: 'i1' })) },
+    };
+    const prisma = { withTenant: jest.fn(async (_t: string, w: (t: unknown) => Promise<unknown>) => w(tx)) } as unknown as PrismaService;
+    const provider = { midia: jest.fn(o.gateway ?? (async () => ({ id: 'wa9', mime: 'audio/ogg; codecs=opus', base64: 'T2dnUw==' }))) } as unknown as OpenWaProvider;
+    const stevo = { guardarAnexo: jest.fn(async () => o.guarda ?? true) };
+    const realtime = { publicar: jest.fn() };
+    const svc = new OpenWaEventosService(prisma, {} as MessagesService, provider, {} as OpenWaHistoricoService, stevo as never, undefined, realtime as never);
+    return { svc, provider, stevo, realtime };
+  }
+
+  it('pede ao gateway pelo número, horário e tipo, e grava como anexo de áudio', async () => {
+    const m = montar();
+    await expect(m.svc.recarregarMidia(TENANT, CONV, MSG)).resolves.toEqual({ ok: true });
+    expect(m.provider.midia).toHaveBeenCalledWith(SESSAO, { numero: '5518991234567', timestamp: Math.floor(QUANDO.getTime() / 1000), tipo: 'audio', deMim: false });
+    expect(m.stevo.guardarAnexo).toHaveBeenCalledWith(TENANT, MSG, { tipo: 'audio', url: null, base64: 'T2dnUw==', mime: 'audio/ogg; codecs=opus', nome: null, legenda: null });
+    expect(m.realtime.publicar).toHaveBeenCalledWith(TENANT, 'conversation.updated', { id: CONV });
+  });
+  it('foto enviada pelo celular da equipe: busca do lado "deMim"', async () => {
+    const m = montar({ corpo: '📷 Imagem', autor: 'humano' });
+    await m.svc.recarregarMidia(TENANT, CONV, MSG);
+    expect(m.provider.midia).toHaveBeenCalledWith(SESSAO, expect.objectContaining({ tipo: 'imagem', deMim: true }));
+  });
+  it('já tem anexo: não chama o gateway', async () => {
+    const m = montar({ anexo: { tipo: 'audio' } });
+    await m.svc.recarregarMidia(TENANT, CONV, MSG);
+    expect(m.provider.midia).not.toHaveBeenCalled();
+  });
+  it('texto comum, WhatsApp desconectado, arquivo apagado e grande demais sem storage: erros claros', async () => {
+    await expect(montar({ corpo: 'oi' }).svc.recarregarMidia(TENANT, CONV, MSG)).rejects.toThrow('não tem arquivo');
+    await expect(montar({ conectado: false }).svc.recarregarMidia(TENANT, CONV, MSG)).rejects.toThrow('não está conectado');
+    const { GatewayError } = jest.requireActual('./openwa.provider') as typeof import('./openwa.provider');
+    await expect(montar({ gateway: async () => { throw new GatewayError(404, 'midia_indisponivel'); } }).svc.recarregarMidia(TENANT, CONV, MSG)).rejects.toThrow('não tem mais este arquivo');
+    await expect(montar({ guarda: false }).svc.recarregarMidia(TENANT, CONV, MSG)).rejects.toThrow('grande demais');
+  });
+  it('rota exige conversations.reply (quem só lê não dispara busca no WhatsApp)', () => {
+    expect(permissionFor('crm', `conversations/${CONV}/mensagens/${MSG}/midia`, 'POST')).toBe('conversations.reply');
+  });
+});
