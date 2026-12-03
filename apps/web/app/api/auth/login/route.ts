@@ -6,11 +6,21 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
   const body = await req.text();
-  const r = await fetch(`${API}/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, cache: 'no-store' }).catch(() => null);
-  if (!r) return NextResponse.json({ title: 'API indisponível' }, { status: 502 });
-  const data = await r.json();
-  if (!r.ok) return NextResponse.json(data, { status: r.status });
-  const res = NextResponse.json({ user: data.user });
-  setSession(res, data.access, data.refresh);
-  return res;
+  for (let tentativa = 0; tentativa < 2; tentativa++) {
+    const r = await fetch(`${API}/v1/auth/login`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body,
+      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000),
+    }).catch(() => null);
+    const data = r ? await r.json().catch(() => null) : null;
+    if (r?.ok && data?.user && typeof data.access === 'string' && typeof data.refresh === 'string') {
+      const res = NextResponse.json({ user: data.user });
+      setSession(res, data.access, data.refresh);
+      return res;
+    }
+    if (r && !r.ok && r.status < 500) {
+      return NextResponse.json({ title: data?.title ?? 'Falha na autenticação' }, { status: r.status });
+    }
+    if (tentativa === 0) await new Promise(resolve => setTimeout(resolve, 1200));
+  }
+  return NextResponse.json({ title: 'Serviço de login temporariamente indisponível' }, { status: 503 });
 }

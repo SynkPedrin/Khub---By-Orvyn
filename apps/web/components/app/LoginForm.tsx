@@ -28,7 +28,10 @@ export function LoginForm() {
     try {
       const r = await fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: senha }) });
       if (!r.ok) {
-        setErro(r.status === 401 ? 'E-mail ou senha inválidos.' : 'Não foi possível entrar. Tente novamente.');
+        if (r.status === 401) setErro('E-mail ou senha inválidos.');
+        else if (r.status === 429) setErro('Muitas tentativas. Aguarde um pouco antes de entrar novamente.');
+        else if (r.status >= 500) setErro('O serviço de login está temporariamente indisponível. Tente de novo em instantes.');
+        else setErro('Não foi possível entrar. Confira os dados e tente novamente.');
         return;
       }
       await refreshMe();
