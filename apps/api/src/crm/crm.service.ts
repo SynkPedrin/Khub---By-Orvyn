@@ -972,11 +972,18 @@ export class CrmService {
         orderBy: { updatedAt: 'desc' },
         include: { contact: { select: { id: true, telefone: true, email: true, fotoUrl: true } } },
       });
+      // Quem tem foto durável (contact_fotos): a tela só chama /api/fotos/:id
+      // para esses — sem a flag, cada avatar renderizado tentava a foto e a
+      // lista inteira disparava centenas de requisições por carga (e estourava
+      // o rate limit do tenant: thread, mídia e contagens caíam juntos).
+      const contatoIds = rows.map((c) => c.contact?.id).filter((v): v is string => !!v);
+      const fotos = contatoIds.length ? await tx.contactFoto.findMany({ where: { contactId: { in: contatoIds } }, select: { contactId: true } }) : [];
+      const comFoto = new Set(fotos.map((f) => f.contactId));
       return rows.map((c) => ({
         id: c.id, nome: c.nome, canal: c.canal, ultimaPrevia: c.ultimaPrevia, naoLidas: c.naoLidas, ultimaHora: c.ultimaHora,
         atendimento: c.atendimento, agentId: c.agentId, assigneeId: c.assigneeId, handoffMotivo: c.handoffMotivo,
         atualizadaEm: c.updatedAt.toISOString(),
-        contato: c.contact ? { id: c.contact.id, telefone: c.contact.telefone, email: c.contact.email, fotoUrl: c.contact.fotoUrl } : null,
+        contato: c.contact ? { id: c.contact.id, telefone: c.contact.telefone, email: c.contact.email, fotoUrl: c.contact.fotoUrl, temFoto: comFoto.has(c.contact.id) } : null,
         mensagens: [] as { id: string; de: string; texto: string; hora: string | null; status: string; agentId: string | null }[],
       }));
     });

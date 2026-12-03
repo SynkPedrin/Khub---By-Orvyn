@@ -173,13 +173,19 @@ export function criarServidor({ config, gerenciador, idem, fila, fetchImpl = fet
     if (m === 'DELETE' && resto === '') {
       return responder(res, 200, await gerenciador.remover(sessionId));
     }
+// Motores devolvem o providerId em formatos diferentes: sessoes.js devolve a
+// string crua; motor-openwa devolve { providerId }. A resposta HTTP e a
+// idempotência falam SEMPRE a string — sem isto o KHUB recebia o objeto e o
+// Prisma recusava gravar o id da mensagem ("Unknown argument providerId").
+const providerIdDe = (v) => (typeof v === 'string' ? v : v && typeof v.providerId === 'string' ? v.providerId : null);
+
     if (m === 'POST' && resto === 'messages/text') {
       const b = await lerCorpo(req);
       if (typeof b.to !== 'string' && typeof b.to !== 'number') throw invalida('to obrigatório');
       if (typeof b.texto !== 'string' || !b.texto.length) throw invalida('texto obrigatório');
       if (typeof b.idempotencyKey !== 'string' || !b.idempotencyKey.trim()) throw invalida('idempotencyKey obrigatório');
       const r = await idem.executar(sessionId, b.idempotencyKey, () => gerenciador.enviarTexto(sessionId, { to: String(b.to), texto: b.texto }));
-      return responder(res, 200, { providerId: r.providerId });
+      return responder(res, 200, { providerId: providerIdDe(r.providerId) });
     }
     if (m === 'POST' && resto === 'messages/media') {
       const b = await lerCorpo(req);
@@ -192,7 +198,7 @@ export function criarServidor({ config, gerenciador, idem, fila, fetchImpl = fet
         const dataUrl = `data:${b.mime};base64,${base64}`;
         return gerenciador.enviarMidia(sessionId, { to: String(b.to), tipo: b.tipo, mime: b.mime, nome: b.nome, legenda: b.legenda || undefined, dataUrl });
       });
-      return responder(res, 200, { providerId: r.providerId });
+      return responder(res, 200, { providerId: providerIdDe(r.providerId) });
     }
     if (m === 'POST' && resto === 'historico') {
       const b = await lerCorpo(req);

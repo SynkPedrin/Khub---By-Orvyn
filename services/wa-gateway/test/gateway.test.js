@@ -236,3 +236,18 @@ test('DELETE durante aguardando_qr não gera "conectado" falso (regressão do te
   assert.ok(!estados.includes('conectado'), JSON.stringify(estados));
   assert.equal((await chamar('GET', `/sessions/${S3}`)).status, 404);
 });
+
+test('providerId sai como string mesmo quando o motor devolve objeto ({providerId}) — regressão 03/12', async () => {
+  // O motor openwa-api (motor-openwa.js) devolve {providerId}; o KHUB espera
+  // string. Sem a normalização no http.js, a API recebia {providerId:{providerId}}
+  // e o Prisma recusava gravar o envio ("Unknown argument providerId").
+  const original = ger.enviarTexto;
+  ger.enviarTexto = async () => ({ providerId: 'true_obj_regressao_123' });
+  try {
+    const r = await chamar('POST', `/sessions/${S1}/messages/text`, { to: '5511900000007', texto: 'normaliza', idempotencyKey: 'norm-1' });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.providerId, 'true_obj_regressao_123');
+  } finally {
+    ger.enviarTexto = original;
+  }
+});

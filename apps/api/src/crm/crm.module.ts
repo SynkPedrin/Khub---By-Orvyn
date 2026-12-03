@@ -61,7 +61,10 @@ import { PublicRateLimiter } from '../common/public-request';
 
 @Module({
   imports: [RealtimeModule],
-  controllers: [ContatosController, NegociosController, LostReasonsController, CrmController, CrmF2Controller, CustomFieldsController, PipelinesController, ComercialController, OrigemFotoController, LinksRastreadosController, AtribuicaoController, StevoWebhookController, StevoApiWebhookController, EvolutionWebhookController, WhatsAppController, InboxController, CanaisController, OpenWaWebhookController, OpenWaController, PublicOpenWaController],
+  // InboxController ANTES de CrmController: a rota literal
+  // `conversations/contagens` precisa casar antes de `conversations/:id`
+  // (o parâmetro comia 'contagens' e devolvia 400 'uuid is expected').
+  controllers: [ContatosController, NegociosController, LostReasonsController, InboxController, CrmController, CrmF2Controller, CustomFieldsController, PipelinesController, ComercialController, OrigemFotoController, LinksRastreadosController, AtribuicaoController, StevoWebhookController, StevoApiWebhookController, EvolutionWebhookController, WhatsAppController, CanaisController, OpenWaWebhookController, OpenWaController, PublicOpenWaController],
   providers: [
     CrmService,
     AtribuicaoService,
