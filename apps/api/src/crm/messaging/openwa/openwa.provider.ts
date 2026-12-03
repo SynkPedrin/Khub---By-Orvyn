@@ -100,7 +100,7 @@ export class OpenWaProvider implements MessagingProvider {
    * Busca de novo a mídia de uma mensagem que chegou sem arquivo (o gateway procura no OpenWA
    * e, se preciso, baixa de novo do WhatsApp). GatewayError 404 = o arquivo não existe mais.
    */
-  midia(sessionId: string, alvo: { numero: string; timestamp: number; tipo: string; deMim: boolean }): Promise<{ id: string; mime: string; nome?: string; base64: string }> {
+  midia(sessionId: string, alvo: { numero: string; id?: string; timestamp: number; tipo: string; deMim: boolean }): Promise<{ id: string; mime: string; nome?: string; base64: string }> {
     return this.req('POST', `/sessions/${sessionId}/midia`, { ...alvo, numero: alvo.numero.replace(/\D/g, '') }, 150_000);
   }
 

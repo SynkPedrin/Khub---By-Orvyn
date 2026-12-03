@@ -1,5 +1,6 @@
 'use client';
 
+import type { AnexoMensagem } from './inbox';
 import { clienteApi } from './session-fetch';
 
 export function brl(v: number): string {
@@ -136,6 +137,8 @@ export interface Conversa {
 }
 export interface MensagemConversa {
   id: string; de: string; texto: string; hora: string | null; status?: string; agentId?: string | null; criadaEm?: string;
+  /** Áudio/foto/documento (URL estável via /api/inbox-arquivo). */
+  anexo?: AnexoMensagem | null;
   /** Escrita no WhatsApp do celular da clínica (não no KHUB). */
   peloCelular?: boolean;
   /** Nome da agente de IA que enviou (de='ia') — ex.: "Ana". */

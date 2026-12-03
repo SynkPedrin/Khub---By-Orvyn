@@ -123,7 +123,7 @@ export const inbox = {
     req<ResultadoMidia>(`conversations/${conversationId}/midia`, { method: 'POST', headers: { ...json, 'idempotency-key': key }, body: JSON.stringify(corpo) }),
   /** Mensagem que chegou só com o rótulo ("🎤 Áudio"): busca o arquivo de novo no WhatsApp. */
   recarregarMidia: (conversationId: string, messageId: string) =>
-    req<{ ok: true }>(`conversations/${conversationId}/mensagens/${messageId}/midia`, { method: 'POST' }),
+    req<{ ok: true; anexo: AnexoMensagem | null }>(`conversations/${conversationId}/mensagens/${messageId}/midia`, { method: 'POST' }),
   criarNota: (conversationId: string, corpo: string, mencoes: string[]) =>
     req<ItemThread>(`conversations/${conversationId}/notas`, { method: 'POST', headers: json, body: JSON.stringify({ corpo, mencoes }) }),
   /** Exclui do KHUB (mensagens, notas e histórico da IA); não mexe no WhatsApp do cliente. Gestor+. */
@@ -348,5 +348,5 @@ const MIDIA_DO_ROTULO: Record<string, { tipo: string; acao: string }> = {
   '📎 Documento': { tipo: 'documento', acao: 'Carregar documento' },
 };
 export function midiaSemArquivo(texto: string | null | undefined): { tipo: string; acao: string } | null {
-  return MIDIA_DO_ROTULO[(texto ?? '').trim()] ?? null;
+  return MIDIA_DO_ROTULO[(texto ?? '').split('\n', 1)[0].trim()] ?? null;
 }

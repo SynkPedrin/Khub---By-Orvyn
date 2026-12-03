@@ -26,11 +26,9 @@ export function MidiaFaltando({ conversationId, messageId, rotulo, acao, claro, 
     setEstado('buscando');
     setErro('');
     try {
-      await inbox.recarregarMidia(conversationId, messageId);
-      const t = await inbox.thread(conversationId);
-      const m = t.mensagens.find((x) => x.id === messageId);
-      if (m?.anexo) {
-        onCarregado(m.anexo);
+      const { anexo } = await inbox.recarregarMidia(conversationId, messageId);
+      if (anexo?.url) {
+        onCarregado(anexo);
         return;
       }
       throw new Error('O arquivo foi buscado, mas não apareceu. Recarregue a conversa.');

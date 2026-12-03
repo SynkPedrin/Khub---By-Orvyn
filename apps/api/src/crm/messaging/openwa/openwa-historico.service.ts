@@ -27,8 +27,11 @@ export const eventoDaMensagem = (tenantId: string, waId: string) => `${tenantId}
 /** Texto que vai para `messages.corpo`: legenda/texto, ou o rótulo da mídia. */
 export function corpoDaMensagem(m: { texto?: string | null; tipo?: string | null }): string {
   const t = (m.texto ?? '').trim();
-  if (t) return t.slice(0, 4000);
   const tipo = (m.tipo ?? '') as TipoEntrada;
+  if (t && ['imagem', 'video', 'documento', 'audio', 'figurinha'].includes(tipo)) {
+    return `${ROTULO_MIDIA[tipo]}\n${t}`.slice(0, 4000);
+  }
+  if (t) return t.slice(0, 4000);
   if (m.tipo === 'outro') return '📎 Mídia ou mensagem interativa';
   return ROTULO_MIDIA[tipo] ?? (m.tipo && m.tipo !== 'texto' ? `[${m.tipo}]` : '');
 }

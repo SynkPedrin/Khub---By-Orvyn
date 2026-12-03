@@ -5,6 +5,7 @@ import { MessagesService } from './messages.service';
 import { AvatarContatoService } from './avatar-contato.service';
 import { StorageService } from '../../common/storage.service';
 import { RealtimeService } from '../../realtime/realtime.service';
+import { baixarMidiaAberta, baixarMidiaWhatsApp, TETO_MIDIA_BYTES } from './midia-whatsapp';
 import { LIMITE_INLINE, ROTULO_MIDIA, type MidiaEntrada, type ReferralWhatsApp } from './midia-entrada';
 import { AtribuicaoService } from '../atribuicao.service';
 import { toqueDeReferralWhatsApp } from '../atribuicao';
@@ -110,36 +111,40 @@ export class StevoApiEventosService {
       // de link rastreado (db/080) não roda nessa mensagem.
       ...(ev.referral && (ev.referral.adId || ev.referral.cliqueId) ? { referral: true } : {}),
     });
+    if (midia) await this.anexarRecebida(tenantId, `stevo_api:${ev.messageId ?? ev.eventId}`, midia);
     if ('conversationId' in r && r.conversationId) {
-      // Depois da mensagem já estar na tela: foto do contato e mídia, sem atrasar o texto.
-      void this.depoisDaEntrada(tenantId, r.conversationId, texto.slice(0, 4000), midia, ev.referral ?? null).catch((e: Error) => this.log.warn(`pós-entrada falhou: ${e.message.slice(0, 160)}`));
+      // Foto e atribuição podem terminar depois do processamento do arquivo.
+      void this.depoisDaEntrada(tenantId, r.conversationId, ev.referral ?? null).catch((e: Error) => this.log.warn(`pós-entrada falhou: ${e.message.slice(0, 160)}`));
     }
     return 'entrada';
   }
 
-  /** Foto de perfil (se ausente/vencida) e mídia recebida guardada no anexo da mensagem.
+  /** Atualiza foto de perfil e atribuição do contato.
    *  Público: o open-wa (ADR-0058) reaproveita o mesmo pós-entrada. */
-  async depoisDaEntrada(tenantId: string, conversationId: string, texto: string, midia: MidiaEntrada | null, referral: ReferralWhatsApp | null = null) {
-    const alvo = await this.prisma.withTenant(tenantId, async (tx) => {
-      const conv = await tx.conversation.findUnique({ where: { id: conversationId }, select: { contact: { select: { id: true, fotoEm: true, fotoUrl: true } } } });
-      const msg = midia
-        ? await tx.message.findFirst({ where: { conversationId, autorTipo: 'contato', corpo: texto, anexo: { equals: Prisma.DbNull } }, orderBy: { createdAt: 'desc' }, select: { id: true } })
-        : null;
-      return { contato: conv?.contact ?? null, msgId: msg?.id ?? null };
-    });
-    this.avatares?.revalidarSeVencido(tenantId, alvo.contato);
-    // Origem do lead: anúncio (clique para WhatsApp) ou contato direto (só se ainda sem origem).
-    if (alvo.contato) await this.atribuicao?.registrar(tenantId, alvo.contato.id, toqueDeReferralWhatsApp(referral));
-    if (!midia || !alvo.msgId) return;
-    if (await this.guardarAnexo(tenantId, alvo.msgId, midia)) {
-      // A tela recarrega a conversa ao receber a atualização.
-      this.realtime?.publicar(tenantId, 'conversation.updated', { id: conversationId });
+  async depoisDaEntrada(tenantId: string, conversationId: string, referral: ReferralWhatsApp | null = null) {
+    const conv = await this.prisma.withTenant(tenantId, tx => tx.conversation.findUnique({
+      where: { id: conversationId }, select: { contact: { select: { id: true, fotoEm: true, fotoUrl: true } } },
+    }));
+    this.avatares?.revalidarSeVencido(tenantId, conv?.contact ?? null);
+    if (conv?.contact) await this.atribuicao?.registrar(tenantId, conv.contact.id, toqueDeReferralWhatsApp(referral));
+  }
+
+  async anexarRecebida(tenantId: string, providerMessageId: string, midia: MidiaEntrada) {
+    if (!midia.base64 && !midia.cripto && !midia.url) return;
+    const chaves = [`entrada:${providerMessageId}`];
+    if (providerMessageId.startsWith('openwa:')) chaves.push(`wa:${providerMessageId.slice(7)}`);
+    const msg = await this.prisma.withTenant(tenantId, tx => tx.message.findFirst({
+      where: { idempotencyKey: { in: chaves }, autorTipo: 'contato', anexo: { equals: Prisma.DbNull } },
+      select: { id: true, conversationId: true },
+    }));
+    if (msg && await this.guardarAnexo(tenantId, msg.id, midia)) {
+      this.realtime?.publicar(tenantId, 'conversation.updated', { id: msg.conversationId });
     }
   }
 
   /**
-   * Guarda a mídia como anexo da mensagem (storage, ou inline se pequena e sem S3).
-   * `false` = nada guardado (download falhou, ou grande demais sem storage).
+   * Guarda o anexo no storage ou na própria mensagem.
+   * `false` = nada guardado (sem conteúdo disponível dentro do limite).
    * Público: o "carregar de novo" do Inbox (open-wa) usa o mesmo caminho.
    */
   async guardarAnexo(tenantId: string, msgId: string, midia: MidiaEntrada): Promise<boolean> {
@@ -157,19 +162,26 @@ export class StevoApiEventosService {
       // Sem S3: mídia pequena (figurinha, foto, áudio curto) vai junto da mensagem.
       anexo = { ...base, dataUrl: `data:${mime};base64,${bruto.toString('base64')}` };
     }
-    if (!anexo) return false;
+    if (!anexo) {
+      // Os bytes maiores ficam fora do JSON que a listagem das conversas carrega.
+      const meta = JSON.stringify({ ...base, arquivoNoBanco: true });
+      const gravados = await this.prisma.withTenant(tenantId, tx => tx.$executeRaw`
+        UPDATE messages SET arquivo_recebido = ${bruto}, anexo = ${meta}::jsonb
+        WHERE id = ${msgId}::uuid AND tenant_id = ${tenantId}::uuid`);
+      return gravados === 1;
+    }
     await this.prisma.withTenant(tenantId, (tx) => tx.message.update({ where: { id: msgId }, data: { anexo: anexo as Prisma.InputJsonValue } }));
     return true;
   }
 
   /** Mídia por URL https (até 15 MB) ou base64 que veio no evento. */
   private async baixar(m: MidiaEntrada): Promise<Buffer | null> {
-    if (m.base64) return Buffer.from(m.base64, 'base64');
-    if (!m.url) return null;
-    const res = await fetch(m.url, { signal: AbortSignal.timeout(15_000), redirect: 'follow' });
-    if (!res.ok) { this.log.warn(`download da mídia recusado: HTTP ${res.status}`); return null; }
-    const buf = Buffer.from(await res.arrayBuffer());
-    return buf.length > 15 * 1024 * 1024 ? null : buf;
+    if (m.base64 && Buffer.byteLength(m.base64, 'base64') <= TETO_MIDIA_BYTES) {
+      const bytes = Buffer.from(m.base64, 'base64');
+      if (bytes.length) return bytes;
+    }
+    if (m.cripto) return baixarMidiaWhatsApp(m.cripto);
+    return m.url ? baixarMidiaAberta(m.url) : null;
   }
 
   private async atualizarStatus(tenantId: string, ids: string[], novo: 'sent' | 'delivered' | 'read'): Promise<DesfechoEvento> {

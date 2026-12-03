@@ -15,11 +15,11 @@ import { AcumuladorLotes } from './mensagens.js';
 import { normalizarNumero, agoraSeg, comTimeout } from './util.js';
 
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
-const MIDIA_INLINE_MAX = 2 * 1024 * 1024;
+
 /** Mensagem "ao vivo" mais velha que isso é histórico (não dispara nada no KHUB). */
 export const MENSAGEM_VIVA_MAX_SEG = 10 * 60;
 /** Tipos com conteúdo de verdade (o resto só passa se tiver texto). */
-const TIPOS_CONTEUDO = new Set(['text', 'image', 'video', 'audio', 'voice', 'document', 'sticker']);
+const TIPOS_CONTEUDO = new Set(['text', 'image', 'video', 'audio', 'voice', 'ptt', 'document', 'sticker']);
 /** Tipos que carregam arquivo. */
 const TIPOS_ARQUIVO = new Set(['image', 'video', 'audio', 'voice', 'ptt', 'document', 'sticker']);
 /** Mídia buscada de novo (rota de mídia/histórico do OpenWA): o KHUB guarda até 15 MB. */
@@ -35,8 +35,7 @@ const MIME_PADRAO = { audio: 'audio/ogg', imagem: 'image/jpeg', figurinha: 'imag
 export function escolherMidia(lista, { id, timestamp, tipo, deMim } = {}) {
   const comArquivo = (Array.isArray(lista) ? lista : []).filter((x) => x && TIPOS_ARQUIVO.has(x.type));
   if (id) {
-    const exato = comArquivo.find((x) => String(x.id) === String(id));
-    if (exato) return exato;
+    return comArquivo.find((x) => String(x.id) === String(id)) ?? null;
   }
   if (!Number.isFinite(timestamp) || timestamp <= 0) return null;
   let melhor = null;
@@ -191,7 +190,7 @@ export class MotorOpenWA {
     const arr = Array.isArray(h) ? h : h?.items || h?.messages || h?.data || [];
     const alvo = escolherMidia(arr, { id, timestamp, tipo, deMim });
     const b64 = alvo?.media?.data;
-    if (!alvo || alvo.media.omitted || typeof b64 !== 'string' || !b64 || /^https?:\/\//i.test(b64)) return null;
+    if (!alvo || alvo.media?.omitted || typeof b64 !== 'string' || !b64 || /^https?:\/\//i.test(b64)) return null;
     if (Buffer.byteLength(b64, 'base64') > MIDIA_RECUPERADA_MAX) return null;
     return { id: String(alvo.id), mime: alvo.media.mimetype || null, nome: alvo.media.filename || undefined, base64: b64 };
   }
@@ -653,8 +652,8 @@ export class MotorOpenWA {
     // Contato salvo na agenda do celular (tem nome salvo): paciente/fornecedor, não lead novo.
     if (!m.fromMe && m.contact?.name) dados.salvoNoCelular = true;
     const b64 = m.media?.data;
-    if (typeof b64 === 'string' && b64.length && !m.media.omitted && Buffer.byteLength(b64) * 0.75 <= MIDIA_INLINE_MAX) {
-      dados.midia = { mime: m.media.mimetype || 'application/octet-stream', nome: m.media.filename || undefined, base64: b64 };
+    if (typeof b64 === 'string' && b64.length && !/^https?:/i.test(b64) && !m.media.omitted && Buffer.byteLength(b64, 'base64') <= MIDIA_RECUPERADA_MAX) {
+      dados.midia = { mime: m.media.mimetype || MIME_PADRAO[dados.tipo] || 'application/octet-stream', nome: m.media.filename || undefined, base64: b64 };
     } else if (!m.fromMe && TIPOS_ARQUIVO.has(m.type)) {
       // O arquivo não veio no evento: busca antes de publicar (senão o Inbox mostra só "🎤 Áudio").
       const r = await comTimeout(

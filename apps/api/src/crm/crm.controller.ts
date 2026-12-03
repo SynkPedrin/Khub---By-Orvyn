@@ -1,4 +1,7 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Headers, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Headers, Delete, Get, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
+import { InboxService } from './messaging/inbox.service';
+import { respostaComIntervalo } from '../common/resposta-intervalo';
 import { IsArray, IsIn, IsNumber, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ArrayMaxSize, IsBoolean } from 'class-validator';
 import { CrmService } from './crm.service';
 import { MessagesService } from './messaging/messages.service';
@@ -82,7 +85,7 @@ class AtendimentoDto {
 /** CRM Core. O tenant vem SEMPRE do JWT (@TenantId) — nunca de header do browser. */
 @Controller('crm')
 export class CrmController {
-  constructor(private readonly crm: CrmService, private readonly messages: MessagesService, private readonly atendimento: AtendimentoService, private readonly conversas: ConversasService) {}
+  constructor(private readonly crm: CrmService, private readonly messages: MessagesService, private readonly atendimento: AtendimentoService, private readonly conversas: ConversasService, private readonly inbox: InboxService) {}
 
   @Get('overview')
   overview(@TenantId() tenantId: string, @Query('periodo') periodo?: string) {
@@ -198,9 +201,26 @@ export class CrmController {
     return c;
   }
 
+  /** Mensagens (app do celular): com o anexo (áudio/foto/documento) em URL estável. */
   @Get('conversations/:id/messages')
-  conversationMessages(@TenantId() tenantId: string, @Param('id', ParseUUIDPipe) id: string, @Query('antes') antes?: string) {
-    return this.crm.mensagensDaConversa(tenantId, id, 300, antes);
+  async conversationMessages(@TenantId() tenantId: string, @Param('id', ParseUUIDPipe) id: string, @Query('antes') antes?: string) {
+    const r = await this.crm.mensagensDaConversa(tenantId, id, 300, antes);
+    const anexos = await this.inbox.anexosEstaveis(tenantId, id, r.mensagens.map((m) => m.id));
+    return { ...r, mensagens: r.mensagens.map((m) => ({ ...m, anexo: anexos.get(m.id) ?? null })) };
+  }
+
+  /** Bytes do anexo, com Range (o Safari do iPhone só toca áudio com resposta parcial 206). */
+  @SkipAudit()
+  @Get('conversations/:id/mensagens/:msgId/arquivo')
+  async arquivoDaMensagem(
+    @TenantId() tenantId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('msgId', ParseUUIDPipe) msgId: string,
+    @Headers('range') range: string | undefined,
+    @Res() res: Response,
+  ) {
+    const a = await this.inbox.arquivoDaMensagem(tenantId, id, msgId);
+    respostaComIntervalo(res, a, range);
   }
 
   /** Marcar como lida não é ação de negócio — não polui a auditoria. */

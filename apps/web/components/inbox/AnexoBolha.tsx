@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { cx } from '@/components/ui';
 import { Icon } from '@/components/icons';
 import { tamanhoLegivel, type AnexoMensagem } from '@/lib/inbox';
+import { PlayerAudio } from './PlayerAudio';
 
 /**
  * Anexo de saída na bolha (Q2.5). A URL é assinada e vale 1 h: a thread é
@@ -27,8 +28,16 @@ export function AnexoBolha({ anexo, claro }: { anexo: AnexoMensagem; claro: bool
       </a>
     );
   }
+  if (anexo.video && anexo.url) {
+    return (
+      <div className="mb-1 max-w-full">
+        <video controls playsInline preload="metadata" src={anexo.url} aria-label={anexo.nome} className="max-h-72 max-w-full rounded-xl" />
+        <a href={anexo.url} download={anexo.nome} className="text-xs underline">Baixar vídeo</a>
+      </div>
+    );
+  }
   if (anexo.tipo === 'audio' && anexo.url) {
-    return <audio controls preload="none" src={anexo.url} className="mb-1 w-64 max-w-full" aria-label={anexo.nome} />;
+    return <PlayerAudio url={anexo.url} mime={anexo.mime} claro={claro} />;
   }
 
   const conteudo = (

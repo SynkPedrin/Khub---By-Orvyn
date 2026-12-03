@@ -118,8 +118,10 @@ export class InboxController {
   /** Mensagem que chegou só com "🎤 Áudio"/"📷 Imagem": busca o arquivo de novo no WhatsApp (open-wa). */
   @HttpCode(200)
   @Post('conversations/:id/mensagens/:msgId/midia')
-  recarregarMidia(@TenantId() tenantId: string, @Param('id', ParseUUIDPipe) id: string, @Param('msgId', ParseUUIDPipe) msgId: string) {
-    return this.openwa.recarregarMidia(tenantId, id, msgId);
+  async recarregarMidia(@TenantId() tenantId: string, @Param('id', ParseUUIDPipe) id: string, @Param('msgId', ParseUUIDPipe) msgId: string) {
+    await this.openwa.recarregarMidia(tenantId, id, msgId);
+    const anexos = await this.inbox.anexosEstaveis(tenantId, id, [msgId]);
+    return { ok: true, anexo: anexos.get(msgId) ?? null };
   }
 
   /** O serviço audita (`conversa.nota_interna`). */

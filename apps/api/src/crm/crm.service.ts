@@ -990,7 +990,8 @@ export class CrmService {
       const antesData = antes && !Number.isNaN(Date.parse(antes)) ? new Date(antes) : null;
       const [total, recentes] = await Promise.all([
         tx.message.count({ where: { conversationId: id } }),
-        tx.message.findMany({ where: { conversationId: id, ...(antesData ? { createdAt: { lt: antesData } } : {}) }, orderBy: { createdAt: 'desc' }, take: limite }),
+        tx.message.findMany({ where: { conversationId: id, ...(antesData ? { createdAt: { lt: antesData } } : {}) }, orderBy: { createdAt: 'desc' }, take: limite,
+          select: { id: true, autorTipo: true, corpo: true, hora: true, deliveryStatus: true, agentId: true, createdAt: true, enviadoPorId: true, workflowId: true, idempotencyKey: true } }),
       ]);
       // Origem da mensagem (migration 036): nome do workflow/atendente, não só o id
       // — o Inbox não tem como resolver isso sozinho (workflow/user são tenant-scoped).

@@ -664,6 +664,7 @@ model ChannelConnection {
 }
 
 model Message {
+  arquivoRecebido Bytes? @map("arquivo_recebido") @ignore
   deliveryStatus String @default("legacy") @map("delivery_status")
   idempotencyKey String? @map("idempotency_key")
   providerId String? @map("provider_id")

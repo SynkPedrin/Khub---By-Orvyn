@@ -7,11 +7,14 @@ import { cx } from '@/components/ui';
 import { Aviso, Cabecalho, Esqueleto, fmtDataHora, useAtualizarAoVoltar, useVibrar } from '@/components/mobile/ui';
 import { CorOrigem } from '@/components/mobile/OrigemLead';
 import { crm, type Conversa, type MensagemConversa } from '@/lib/crm';
+import { midiaSemArquivo } from '@/lib/inbox';
+import { AnexoBolha } from '@/components/inbox/AnexoBolha';
+import { MidiaFaltando } from '@/components/inbox/MidiaFaltando';
 
 const AUTOR: Record<string, string> = { ia: 'IA', automacao: 'Automação', humano: 'Equipe' };
 const STATUS_ENVIO: Record<string, string> = { failed: 'não enviada', canal_desconectado: 'WhatsApp desconectado', sem_telefone: 'contato sem telefone', unknown: 'envio incerto', pending: 'enviando…' };
 
-/** Uma conversa no celular: ler, responder, assumir da IA ou devolver para ela. */
+/** Uma conversa no celular: ler, ver/ouvir mídias, responder, assumir da IA ou devolver para ela. */
 export default function ConversaMobile() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
@@ -164,11 +167,21 @@ export default function ConversaMobile() {
           {msgs.map((m) => {
             const nossa = m.de !== 'contato';
             const status = m.status && STATUS_ENVIO[m.status];
+            const midia = !m.anexo ? midiaSemArquivo(m.texto) : null;
             return (
               <div key={m.id} className={cx('flex', nossa ? 'justify-end' : 'justify-start')}>
                 <div className={cx('max-w-[82%] rounded-2xl px-3 py-2 text-[15px] leading-snug', nossa ? 'rounded-br-md bg-brand-soft text-fg' : 'rounded-bl-md border border-line bg-surface text-fg')}>
                   {nossa && <p className="mb-0.5 text-[10px] font-bold uppercase tracking-wide text-brand">{m.agentNome ?? m.enviadoPorNome ?? m.workflowNome ?? (m.peloCelular ? 'Equipe · pelo WhatsApp' : AUTOR[m.de] ?? m.de)}</p>}
-                  <p className="whitespace-pre-wrap break-words">{m.texto}</p>
+                  {m.anexo ? (
+                    <>
+                      <AnexoBolha anexo={m.anexo} claro={false} />
+                      {m.anexo.legenda && <p className="whitespace-pre-wrap break-words">{m.anexo.legenda}</p>}
+                    </>
+                  ) : midia && !m.id.startsWith('tmp-') ? (
+                    <MidiaFaltando conversationId={id} messageId={m.id} rotulo={m.texto} acao={midia.acao} claro={false} onCarregado={() => void carregar()} />
+                  ) : (
+                    <p className="whitespace-pre-wrap break-words">{m.texto}</p>
+                  )}
                   <p className="mt-1 text-right text-[10px] text-faint">
                     {m.criadaEm ? fmtDataHora(m.criadaEm) : m.hora}
                     {nossa && m.status === 'read' && ' · lida'}

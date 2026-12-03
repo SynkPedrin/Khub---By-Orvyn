@@ -121,14 +121,15 @@ export class OpenWaEventosService {
       return 'entrada';
     }
     const r = await this.mensagens.receiveInbound({ tenantId, fromNumber: numero, fromName: texto(d.nomeContato, 120) || undefined, text: corpo, providerMessageId, salvoNoCelular: d.salvoNoCelular === true });
+    const midiaBruta = d.midia && typeof d.midia === 'object' ? (d.midia as Record<string, unknown>) : null;
+    const midia: MidiaEntrada | null = midiaBruta && TIPOS_MIDIA.includes(tipo as TipoEntrada) && typeof midiaBruta.base64 === 'string'
+      ? { tipo: tipo as TipoEntrada, url: null, base64: midiaBruta.base64, mime: texto(midiaBruta.mime, 120) || null, nome: texto(midiaBruta.nome, 200) || null, legenda: texto(d.texto) || null }
+      : null;
+    if (midia) await this.stevoEventos?.anexarRecebida(tenantId, providerMessageId, midia);
     if ('conversationId' in r && r.conversationId) {
-      const midiaBruta = d.midia && typeof d.midia === 'object' ? (d.midia as Record<string, unknown>) : null;
-      const midia: MidiaEntrada | null = midiaBruta && TIPOS_MIDIA.includes(tipo as TipoEntrada) && typeof midiaBruta.base64 === 'string'
-        ? { tipo: tipo as TipoEntrada, url: null, base64: midiaBruta.base64, mime: texto(midiaBruta.mime, 120) || null, nome: texto(midiaBruta.nome, 200) || null, legenda: texto(d.texto) || null }
-        : null;
       const fotoUrl = texto(d.fotoUrl, 2000);
       void (async () => {
-        await this.stevoEventos?.depoisDaEntrada(tenantId, r.conversationId!, corpo, midia, null);
+        await this.stevoEventos?.depoisDaEntrada(tenantId, r.conversationId!);
         await this.foto(tenantId, numero, fotoUrl, true);
       })().catch((e: Error) => this.log.warn(`pós-entrada falhou: ${e.message.slice(0, 160)}`));
     }
@@ -170,7 +171,7 @@ export class OpenWaEventosService {
    */
   async recarregarMidia(tenantId: string, conversationId: string, messageId: string): Promise<{ ok: true }> {
     const alvo = await this.prisma.withTenant(tenantId, async (tx) => {
-      const msg = await tx.message.findFirst({ where: { id: messageId, conversationId }, select: { id: true, autorTipo: true, corpo: true, anexo: true, createdAt: true } });
+      const msg = await tx.message.findFirst({ where: { id: messageId, conversationId }, select: { id: true, autorTipo: true, corpo: true, anexo: true, createdAt: true, idempotencyKey: true } });
       if (!msg) return null;
       const conv = await tx.conversation.findUnique({ where: { id: conversationId }, select: { canal: true, contact: { select: { telefone: true } } } });
       const integ = await tx.integration.findFirst({ where: { provider: 'openwa', status: 'connected' }, select: { id: true } });
@@ -178,23 +179,24 @@ export class OpenWaEventosService {
     });
     if (!alvo) throw new NotFoundException('Mensagem não encontrada.');
     if (alvo.msg.anexo !== null) return { ok: true };
-    const tipo = TIPO_DO_ROTULO.get(alvo.msg.corpo.trim());
+    const tipo = TIPO_DO_ROTULO.get(alvo.msg.corpo.split('\n', 1)[0].trim());
     const numero = (alvo.telefone ?? '').replace(/\D/g, '');
     if (!tipo || alvo.canal !== 'WhatsApp' || numero.length < 8) throw new BadRequestException('Esta mensagem não tem arquivo para buscar.');
     if (!alvo.conectado || !this.stevoEventos) throw new ConflictException('O WhatsApp por QR Code não está conectado. Conecte em Integrações e tente de novo.');
 
     let r: { mime: string; nome?: string; base64: string };
     try {
-      r = await this.provider.midia(sessaoDoTenant(tenantId), { numero, timestamp: Math.floor(alvo.msg.createdAt.getTime() / 1000), tipo, deMim: alvo.msg.autorTipo !== 'contato' });
+      const id = /^(?:entrada:openwa:|celular:openwa:|wa:)(.+)$/.exec(alvo.msg.idempotencyKey ?? '')?.[1];
+      r = await this.provider.midia(sessaoDoTenant(tenantId), { numero, ...(id ? { id } : {}), timestamp: Math.floor(alvo.msg.createdAt.getTime() / 1000), tipo, deMim: alvo.msg.autorTipo !== 'contato' });
     } catch (e) {
       if (e instanceof GatewayError && e.status === 404) throw new NotFoundException('O WhatsApp não tem mais este arquivo (ele pode ter sido apagado do celular).');
       if (e instanceof GatewayError && e.status === 409) throw new ConflictException('O WhatsApp por QR Code está desconectado. Conecte em Integrações e tente de novo.');
       this.log.warn(`recarregar mídia falhou: ${(e as Error).message.slice(0, 120)}`);
       throw new ServiceUnavailableException('Não foi possível falar com o WhatsApp agora. Tente de novo em instantes.');
     }
-    const midia: MidiaEntrada = { tipo, url: null, base64: r.base64, mime: r.mime || null, nome: r.nome || null, legenda: null };
+    const midia: MidiaEntrada = { tipo, url: null, base64: r.base64, mime: r.mime || null, nome: r.nome || null, legenda: alvo.msg.corpo.split('\n').slice(1).join('\n') || null };
     if (!(await this.stevoEventos.guardarAnexo(tenantId, alvo.msg.id, midia))) {
-      throw new BadRequestException('O arquivo é grande demais para guardar sem o armazenamento de arquivos configurado.');
+      throw new BadRequestException('O arquivo está vazio ou é grande demais (limite de 15 MiB).');
     }
     this.realtime?.publicar(tenantId, 'conversation.updated', { id: conversationId });
     return { ok: true };

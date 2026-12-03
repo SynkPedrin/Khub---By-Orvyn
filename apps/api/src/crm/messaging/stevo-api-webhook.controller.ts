@@ -1,3 +1,4 @@
+import { TETO_MIDIA_BYTES } from './midia-whatsapp';
 import { StevoApiEventosService } from './stevo-api-eventos.service';
 import { chavesDaMidia, chavesDoReferral, extrairMidia, extrairReferralWhatsApp, tipoDeEntrada, type MidiaEntrada, type ReferralWhatsApp } from './midia-entrada';
 import { Prisma } from '@prisma/client';
@@ -62,7 +63,7 @@ export function payloadMinimo(tipo: string, instanciaId: string, data: Record<st
     // exibir. base64 grande não vai para a fila (fica só a URL).
     midia: (() => {
       const m = extrairMidia(d);
-      return m && m.base64 && m.base64.length > 2_000_000 ? { ...m, base64: null } : m;
+      return m && m.base64 && Buffer.byteLength(m.base64, 'base64') > TETO_MIDIA_BYTES ? { ...m, base64: null } : m;
     })(),
   };
 }

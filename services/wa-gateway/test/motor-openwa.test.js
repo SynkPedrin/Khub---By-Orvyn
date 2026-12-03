@@ -267,3 +267,17 @@ test('escolherMidia: id exato vence; sem id, o mais perto em até 10 min; omitid
   assert.equal(escolherMidia(l, { timestamp: 2000 }), null);
   assert.equal(escolherMidia(l, { id: 'c' }), null);
 });
+
+test('nota de voz ptt sem texto e vídeo maior que 2 MiB chegam com os bytes originais', async () => {
+  const { m, fila } = motor({ status: 'ready' });
+  await m.iniciar(S, { esperaMs: 100 });
+  for (const [tipo, tamanho] of [['ptt', 40], ['video', 2 * 1024 * 1024 + 1]]) {
+    const data = Buffer.alloc(tamanho, 7).toString('base64');
+    await m.receberEvento({ sessionId: 'owa-1', event: 'message.received', data: {
+      id: tipo, type: tipo, timestamp: AGORA, chatId: '5511999998888@c.us', body: '', media: { data },
+    } });
+    const mensagem = fila.de('mensagem').at(-1).dados;
+    assert.equal(mensagem.id, tipo);
+    assert.equal(mensagem.midia.base64, data);
+  }
+});

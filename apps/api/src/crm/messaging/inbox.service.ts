@@ -94,6 +94,7 @@ interface AnexoGravado {
   storageKey?: string;
   /** Mídia RECEBIDA pequena guardada na própria mensagem quando não há S3 (stevo-api-eventos). */
   dataUrl?: string;
+  arquivoNoBanco?: boolean;
   figurinha?: boolean;
   video?: boolean;
   leitura?: LeituraParaTela;
@@ -134,6 +135,7 @@ function anexoGravado(v: Prisma.JsonValue | null): AnexoGravado | null {
   return {
     tipo,
     dataUrl: typeof o.dataUrl === 'string' && o.dataUrl.startsWith('data:') ? o.dataUrl : undefined,
+    arquivoNoBanco: o.arquivoNoBanco === true,
     figurinha: o.tipo === 'figurinha' || undefined,
     video: o.tipo === 'video' || undefined,
     leitura: leituraGravada(o.leitura),
@@ -206,20 +208,64 @@ export class InboxService {
     });
     const mensagens = base.mensagens.map((m) => {
       const a = anexos.get(m.id);
-      return { ...m, anexo: a ? this.anexoParaTela(a) : null, peloCelular: peloCelular.has(m.id) };
+      return { ...m, anexo: a ? this.anexoParaTela(a, conversationId, m.id) : null, peloCelular: peloCelular.has(m.id) };
     });
     const tudo = [...mensagens, ...notas].sort((x, y) => (x.criadaEm < y.criadaEm ? -1 : x.criadaEm > y.criadaEm ? 1 : 0));
     return { id: base.id, total: base.total + notas.length, mensagens: tudo };
   }
 
-  private anexoParaTela(a: AnexoGravado): AnexoMensagem {
+  /**
+   * Anexos das mensagens para o app do celular. A URL é ESTÁVEL (proxy do
+   * próprio KHUB, não a assinada do storage): a tela atualiza a cada poucos
+   * segundos e uma URL nova a cada vez reiniciava o player no meio do áudio.
+   */
+  async anexosEstaveis(tenantId: string, conversationId: string, ids: string[]): Promise<Map<string, AnexoMensagem>> {
+    if (!ids.length) return new Map();
+    const linhas = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.message.findMany({ where: { id: { in: ids }, conversationId, NOT: { anexo: { equals: Prisma.DbNull } } }, select: { id: true, anexo: true } }),
+    );
+    const out = new Map<string, AnexoMensagem>();
+    for (const l of linhas) {
+      const a = anexoGravado(l.anexo);
+      if (!a) continue;
+      out.set(l.id, this.anexoParaTela(a, conversationId, l.id));
+    }
+    return out;
+  }
+
+  /** Bytes do anexo de uma mensagem (inline ou storage), para o proxy de arquivo. */
+  async arquivoDaMensagem(tenantId: string, conversationId: string, messageId: string): Promise<{ mime: string; nome: string; dados: Buffer }> {
+    const linha = await this.prisma.withTenant(tenantId, (tx) => tx.message.findFirst({ where: { id: messageId, conversationId }, select: { anexo: true } }));
+    const a = anexoGravado(linha?.anexo ?? null);
+    if (!a) throw new NotFoundException('Arquivo não encontrado');
+    if (a.arquivoNoBanco) {
+      const [arquivo] = await this.prisma.withTenant(tenantId, tx => tx.$queryRaw<{ dados: Buffer }[]>`
+        SELECT arquivo_recebido AS dados FROM messages
+        WHERE id = ${messageId}::uuid AND conversation_id = ${conversationId}::uuid
+          AND tenant_id = ${tenantId}::uuid AND arquivo_recebido IS NOT NULL`);
+      if (!arquivo) throw new NotFoundException('Arquivo não encontrado');
+      return { mime: a.mime, nome: a.nome, dados: arquivo.dados };
+    }
+    if (a.dataUrl) {
+      const m = /^data:[^,]*;base64,(.*)$/s.exec(a.dataUrl);
+      if (!m) throw new NotFoundException('Arquivo não encontrado');
+      return { mime: a.mime || 'application/octet-stream', nome: a.nome, dados: Buffer.from(m[1], 'base64') };
+    }
+    const url = a.storageKey ? this.storage.urlLeitura(a.storageKey, 120) : null;
+    if (!url) throw new NotFoundException('Arquivo não encontrado');
+    const r = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+    if (!r.ok) throw new NotFoundException('Arquivo não encontrado');
+    return { mime: a.mime || r.headers.get('content-type') || 'application/octet-stream', nome: a.nome, dados: Buffer.from(await r.arrayBuffer()) };
+  }
+
+  private anexoParaTela(a: AnexoGravado, conversationId: string, messageId: string): AnexoMensagem {
     return {
       tipo: a.tipo,
       mime: a.mime,
       nome: a.nome,
       tamanho: a.tamanho,
       legenda: a.legenda,
-      url: a.storageKey ? this.storage.urlLeitura(a.storageKey, VALIDADE_TELA_S) : a.dataUrl ?? null,
+      url: a.storageKey || a.dataUrl || a.arquivoNoBanco ? `/api/inbox-arquivo/${conversationId}/${messageId}` : null,
       ...(a.figurinha ? { figurinha: true } : {}),
       ...(a.video ? { video: true } : {}),
       ...(a.leitura ? { leitura: a.leitura } : {}),

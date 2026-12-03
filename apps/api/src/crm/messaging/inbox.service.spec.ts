@@ -216,7 +216,7 @@ describe('InboxService — thread: leitura da mídia e selo "pelo celular"', () 
     const r = await a.svc.thread(T, CONV);
     const audio = r.mensagens.find((m) => m.id === M_AUDIO);
     const video = r.mensagens.find((m) => m.id === M_VIDEO);
-    expect(audio).toMatchObject({ anexo: { tipo: 'audio', url: 'data:audio/ogg;base64,AAAA', leitura: { status: 'pronta', texto: 'Quero marcar um horário.', por: 'groq-whisper' } } });
+    expect(audio).toMatchObject({ anexo: { tipo: 'audio', url: `/api/inbox-arquivo/${CONV}/${M_AUDIO}`, leitura: { status: 'pronta', texto: 'Quero marcar um horário.', por: 'groq-whisper' } } });
     expect(video).toMatchObject({ anexo: { tipo: 'documento', video: true, url: null, leitura: { status: 'pendente', desde: '2026-01-01T10:01:00.000Z' } } });
   });
 
@@ -225,7 +225,7 @@ describe('InboxService — thread: leitura da mídia e selo "pelo celular"', () 
       [M_PDF]: { tipo: 'documento', mime: 'application/pdf', nome: 'exame.pdf', tamanho: 5, storageKey: `inbox/${T}/x`, dataUrl: 'data:application/pdf;base64,AAAA', leitura: { status: 'falhou', motivo: 'download', texto: 'não deveria sair', interno: 'x', faltando: ['A'] } },
     });
     const pdf = await a.anexoDe(M_PDF);
-    expect(pdf?.url).toBe(`https://s3/inbox/${T}/x?assinada`);
+    expect(pdf?.url).toBe(`/api/inbox-arquivo/${CONV}/${M_PDF}`);
     expect(pdf).not.toHaveProperty('dataUrl');
     expect(pdf).not.toHaveProperty('storageKey');
     expect(pdf?.leitura).toEqual({ status: 'falhou', motivo: 'download' });

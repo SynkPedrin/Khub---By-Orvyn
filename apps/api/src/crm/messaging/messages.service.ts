@@ -395,7 +395,7 @@ export class MessagesService {
         // Mensagem nova reabre conversa resolvida ("Marcar como", db/063).
         conv = await tx.conversation.update({ where: { id: conv.id }, data: { ultimaPrevia: input.text.slice(0, 140), naoLidas: { increment: 1 }, ultimaHora: hora, status: 'aberta', updatedAt: new Date() } });
       }
-      const msg = await tx.message.create({ data: { tenantId: input.tenantId, conversationId: conv.id, autorTipo: 'contato', corpo: input.text, hora }, select: { id: true } });
+      const msg = await tx.message.create({ data: { tenantId: input.tenantId, conversationId: conv.id, autorTipo: 'contato', corpo: input.text, hora, ...(/^(openwa|stevo_api):/.test(input.providerMessageId) ? { idempotencyKey: `entrada:${input.providerMessageId}` } : {}) }, select: { id: true } });
       return {
         deduped: false as const,
         conversationId: conv.id,

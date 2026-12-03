@@ -3133,3 +3133,34 @@ a {
   stroke-width: 1.2;
   filter: drop-shadow(0 0 3px color-mix(in srgb, var(--lime-500) 80%, transparent));
 }
+
+/* Player de áudio do Inbox (components/inbox/PlayerAudio.tsx): barra fina e neutra. */
+@layer components {
+  .player-audio-barra {
+    -webkit-appearance: none;
+    appearance: none;
+    height: 18px;
+    background: transparent;
+    cursor: pointer;
+  }
+  .player-audio-barra::-webkit-slider-runnable-track {
+    height: 3px;
+    border-radius: 999px;
+    background: linear-gradient(to right, currentColor var(--pct, 0%), color-mix(in srgb, currentColor 22%, transparent) var(--pct, 0%));
+  }
+  .player-audio-barra::-moz-range-track {
+    height: 3px;
+    border-radius: 999px;
+    background: color-mix(in srgb, currentColor 22%, transparent);
+  }
+  .player-audio-barra::-moz-range-progress { height: 3px; border-radius: 999px; background: currentColor; }
+  .player-audio-barra::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 12px;
+    height: 12px;
+    margin-top: -4.5px;
+    border-radius: 999px;
+    background: currentColor;
+  }
+  .player-audio-barra::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 999px; background: currentColor; }
+}

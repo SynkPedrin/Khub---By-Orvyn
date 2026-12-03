@@ -7,10 +7,13 @@
  * base64/data) e o webhook registra só os NOMES das chaves que chegaram (nunca
  * valores) para confirmarmos o formato real no primeiro evento.
  */
+import { extrairMidiaDoRaw, type CriptoMidia } from './midia-whatsapp';
+
 export type TipoEntrada = 'figurinha' | 'imagem' | 'audio' | 'video' | 'documento' | 'localizacao' | 'contato' | 'enquete' | 'ligacao' | 'pedido' | 'produto' | 'pagamento';
 
 export interface MidiaEntrada {
   tipo: TipoEntrada;
+  cripto?: CriptoMidia;
   url: string | null;
   base64: string | null;
   mime: string | null;
@@ -47,13 +50,15 @@ export function extrairMidia(data: Record<string, unknown> | null | undefined): 
   const pega = (...k: string[]) => { for (const c of k) { const v = s(m[c]) ?? s(d[c]); if (v) return v; } return null; };
   const url = pega('url', 'link', 'media_url', 'mediaUrl', 'download_url', 'downloadUrl', 'direct_path');
   const base64 = pega('base64', 'data', 'media_base64');
+  const raw = extrairMidiaDoRaw(d.raw, tipo);
   return {
     tipo,
+    ...(raw ? { cripto: raw.cripto } : {}),
     url: url && /^https:\/\//i.test(url) ? url : null,
     base64: base64 && /^[A-Za-z0-9+/=\r\n]+$/.test(base64.slice(0, 200)) ? base64 : null,
-    mime: pega('mimetype', 'mime_type', 'mimeType', 'mime'),
-    nome: pega('filename', 'file_name', 'fileName', 'name'),
-    legenda: pega('caption'),
+    mime: pega('mimetype', 'mime_type', 'mimeType', 'mime') ?? raw?.mime ?? null,
+    nome: pega('filename', 'file_name', 'fileName', 'name') ?? raw?.nome ?? null,
+    legenda: pega('caption') ?? raw?.legenda ?? null,
   };
 }
 

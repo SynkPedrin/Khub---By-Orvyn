@@ -16,6 +16,7 @@
     "framer-motion": "^11.11.17",
     "jose": "^5.9.6",
     "next": "14.2.35",
+    "ogg-opus-decoder": "1.7.5",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-markdown": "9.0.1",
