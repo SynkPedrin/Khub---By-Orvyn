@@ -3,6 +3,7 @@ import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import type { AuthUser } from '../auth/decorators';
 import { RedisService } from './redis.service';
+import { ipDoCliente } from './public-request';
 
 /** Marca uma rota para pular o rate limit (ex.: webhooks de alto volume). */
 export const SKIP_RATE_LIMIT = 'skipRateLimit';
@@ -31,7 +32,7 @@ export class RateLimitGuard implements CanActivate {
     const tenantId = req.user?.tenantId;
     const [escopo, id, max] = tenantId
       ? ['t', tenantId, this.tenantMax] as const
-      : ['ip', (req.ip || req.socket?.remoteAddress || 'desconhecido'), this.ipMax] as const;
+      : ['ip', ipDoCliente(req), this.ipMax] as const;
 
     const bucket = Math.floor(Date.now() / 1000 / this.windowSec);
     const key = `rl:${escopo}:${id}:${bucket}`;

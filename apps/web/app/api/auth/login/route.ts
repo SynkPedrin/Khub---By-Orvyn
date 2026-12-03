@@ -1,14 +1,17 @@
 import { NextResponse } from 'next/server';
 import { API, setSession } from '@/lib/server-auth';
+import { cabecalhosParaApi } from '@/lib/publico/proxy';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+// As duas tentativas de cold start podem superar o limite padrão da função.
+export const maxDuration = 60;
 
 export async function POST(req: Request) {
   const body = await req.text();
   for (let tentativa = 0; tentativa < 2; tentativa++) {
     const r = await fetch(`${API}/v1/auth/login`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body,
+      method: 'POST', headers: cabecalhosParaApi(req.headers, { 'content-type': 'application/json' }), body,
       cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(8000),
     }).catch(() => null);
     const data = r ? await r.json().catch(() => null) : null;
