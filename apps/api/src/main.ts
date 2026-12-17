@@ -4,6 +4,7 @@ import { Logger, ValidationPipe, RequestMethod } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { json, urlencoded } from 'body-parser';
 import { AppModule } from './app.module';
+import { purgarJobsGigantes } from './common/purgar-jobs-gigantes';
 import { ProblemDetailsFilter } from './common/problem-details.filter';
 import { RedisIoAdapter } from './realtime/redis-io.adapter';
 import { securityHeaders } from './common/security-headers';
@@ -30,6 +31,7 @@ function corsOrigins(env: ReturnType<typeof loadEnv>): true | string[] {
 
 async function bootstrap(): Promise<void> {
   const env = loadEnv();
+  await purgarJobsGigantes();
   // Body parsing 100% manual (bodyParser: false): o parser global do Nest
   // (100 kb) é registrado ANTES dos app.use daqui e matava todo webhook de
   // mensageria com mídia em base64 (PayloadTooLargeError) — mensagens
