@@ -4,7 +4,7 @@ import { z } from 'zod';
  *  chave obrigatória (invariante 6). Ver RegrasNegocio.md §6. */
 const schema = z.object({
   NODE_ENV: z.string().default('development'),
-  KHUB_PROCESS_ROLE: z.enum(['api','worker']).default('api'),
+  KHUB_PROCESS_ROLE: z.enum(['api','worker','todos']).default('api'),
   PORT: z.coerce.number().int().positive().default(3333),
   DATABASE_URL: z.string().url().optional(),
   REDIS_URL: z.string().url().optional(),

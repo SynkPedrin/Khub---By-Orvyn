@@ -24,8 +24,13 @@ let compartilhada: Redis | null = null;
  * esta conexão e cada worker só duplica a sua conexão de espera (bloqueante).
  */
 export function queueConnection(): Redis {
-  compartilhada ??= new Redis({ ...opcoesRedisFila(), connectionName: `khub-filas-${isWorker() ? 'worker' : 'api'}` });
+  compartilhada ??= new Redis({ ...opcoesRedisFila(), connectionName: `khub-filas-${process.env.KHUB_PROCESS_ROLE ?? 'api'}` });
   return compartilhada;
 }
 // ORVYN_PROCESS_ROLE: nome legado (ADR-0041), aceito até os ambientes migrarem.
-export const isWorker = () => (process.env.KHUB_PROCESS_ROLE ?? process.env.ORVYN_PROCESS_ROLE) === 'worker';
+// 'todos' = API e processadores no MESMO processo (plano gratuito de 512 MB:
+// dois processos Nest estouravam a memória e o Render matava a instância).
+export const isWorker = () => {
+  const papel = process.env.KHUB_PROCESS_ROLE ?? process.env.ORVYN_PROCESS_ROLE;
+  return papel === 'worker' || papel === 'todos';
+};
