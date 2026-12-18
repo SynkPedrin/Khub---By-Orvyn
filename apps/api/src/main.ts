@@ -30,6 +30,14 @@ function corsOrigins(env: ReturnType<typeof loadEnv>): true | string[] {
 }
 
 async function bootstrap(): Promise<void> {
+  // Uma falha transitória (ex.: banco inacessível num agendador) não pode derrubar
+  // o processo único (API + worker): registra e segue. Antes: exit 1 em loop.
+  process.on('unhandledRejection', (motivo) => {
+    process.stderr.write(`[unhandledRejection] ${motivo instanceof Error ? `${motivo.name}: ${motivo.message.split('\n')[0]}` : String(motivo)}\n`);
+  });
+  process.on('uncaughtException', (erro) => {
+    process.stderr.write(`[uncaughtException] ${erro.name}: ${erro.message.split('\n')[0]}\n`);
+  });
   const env = loadEnv();
   await purgarJobsGigantes();
   // Body parsing 100% manual (bodyParser: false): o parser global do Nest
